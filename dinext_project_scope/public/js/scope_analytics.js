@@ -1079,7 +1079,7 @@
 		surface,
 		container,
 		items,
-		{ formatLabel, onSelect, isHighlighted }
+		{ formatLabel, onSelect, isHighlighted, maxRows, selectedName }
 	) {
 		if (!items.length) {
 			container.append(node("div", "dinext-scope-empty", __("No data")));
@@ -1089,7 +1089,8 @@
 			(a, b) => b.count - a.count || formatLabel(a.name).localeCompare(formatLabel(b.name))
 		);
 		const chart = node("div", "dinext-scope-chart dinext-scope-chart--horizontal");
-		chart.style.setProperty("--scope-bar-rows", ordered.length);
+		const visibleRows = Math.min(maxRows ?? ordered.length, ordered.length);
+		chart.style.setProperty("--scope-bar-rows", visibleRows);
 		container.append(chart);
 		surface.registerChart(
 			chart,
@@ -1099,14 +1100,67 @@
 					document.documentElement.dataset.theme === "dark"
 						? chartPalette
 						: resultLightPalette;
+				const browse = visibleRows < ordered.length;
+				const startValue = Math.max(
+					0,
+					ordered.findIndex(({ name }) => name === selectedName) - visibleRows + 1
+				);
+				const zoomRange = {
+					yAxisIndex: 0,
+					startValue,
+					endValue: startValue + visibleRows - 1,
+					zoomLock: true,
+				};
 				return {
 					backgroundColor: "transparent",
 					color: [palette[0]],
 					animation: false,
 					aria: { enabled: true },
-					grid: { left: 156, right: 38, top: 4, bottom: 4 },
-					tooltip: { trigger: "item", renderMode: "richText" },
-					xAxis: { type: "value", min: 0, max: "dataMax", show: false },
+					grid: {
+						left: maxRows ? "56%" : 156,
+						right: browse ? 51 : 38,
+						top: 4,
+						bottom: 4,
+					},
+					dataZoom: browse
+						? [
+								{
+									...zoomRange,
+									type: "inside",
+									zoomOnMouseWheel: false,
+									moveOnMouseWheel: true,
+								},
+								{
+									...zoomRange,
+									type: "slider",
+									width: 7,
+									right: 0,
+									showDetail: false,
+									showDataShadow: false,
+								},
+						  ]
+						: [],
+					tooltip: maxRows
+						? {
+								trigger: "item",
+								renderMode: "html",
+								appendTo: surface.root,
+								enterable: false,
+								backgroundColor: "var(--card-bg)",
+								borderColor: "var(--border-color)",
+								textStyle: { color: text },
+								extraCssText:
+									"pointer-events: none; max-width: min(24rem, 90vw); white-space: normal;",
+								formatter: ({ name, value }) =>
+									frappe.utils.escape_html(name) + " · " + value,
+						  }
+						: { trigger: "item", renderMode: "richText" },
+					xAxis: {
+						type: "value",
+						min: 0,
+						max: ({ max }) => Math.max(1, max),
+						show: false,
+					},
 					yAxis: {
 						type: "category",
 						inverse: true,
@@ -1118,7 +1172,7 @@
 							formatter: formatLabel,
 							interval: 0,
 							margin: 12,
-							width: 136,
+							width: maxRows ? 96 : 136,
 							overflow: "truncate",
 						},
 					},
@@ -1126,6 +1180,7 @@
 						{
 							type: "bar",
 							barMaxWidth: 16,
+							barMinHeight: 4,
 							itemStyle: { borderRadius: [0, 3, 3, 0] },
 							label: {
 								show: true,
@@ -1136,7 +1191,10 @@
 							data: ordered.map(({ name, count }) => ({
 								name: formatLabel(name),
 								value: count,
-								itemStyle: { opacity: isHighlighted(name) ? 1 : 0.32 },
+								itemStyle: {
+									opacity: isHighlighted(name) ? 1 : 0.32,
+									color: name === selectedName ? palette[1] : palette[0],
+								},
 							})),
 						},
 					],
@@ -1451,6 +1509,72 @@
 		};
 	}
 
+	function resultScopeFilters(surface, refresh) {
+		const element = node("div", "dinext-scope-result-scope-filters");
+		element.hidden = true;
+		element.setAttribute("role", "region");
+		element.setAttribute("aria-label", __("Filter results by scope"));
+		const selected = new Map();
+		let groups = [];
+		let rendered;
+
+		function render() {
+			if (element.hidden) return;
+			const key = JSON.stringify([groups, [...selected]]);
+			if (rendered === key) return;
+			rendered = key;
+			const scrollLeft = element.scrollLeft;
+			for (const chart of element.querySelectorAll(".dinext-scope-chart")) {
+				surface.unregisterChart(chart);
+			}
+			element.replaceChildren();
+			const typeLabel = (name) => __(name, null, "Project Scope Type");
+			const ordered = [...groups].sort((a, b) =>
+				typeLabel(a.name).localeCompare(typeLabel(b.name))
+			);
+			for (const { name, items } of ordered) {
+				const card = node("section", "dinext-scope-chart-card");
+				card.append(node("h4", "dinext-scope-heading", typeLabel(name)));
+				element.append(card);
+				const labels = new Map(items.map((item) => [item.name, item.label]));
+				drawHorizontalBars(surface, card, items, {
+					formatLabel: (value) => labels.get(value),
+					selectedName: selected.get(name),
+					maxRows: 4,
+					isHighlighted: (value) => !selected.has(name) || selected.get(name) === value,
+					onSelect(item) {
+						if (selected.get(name) === item.name) selected.delete(name);
+						else selected.set(name, item.name);
+						return refresh();
+					},
+				});
+			}
+			element.scrollLeft = scrollLeft;
+		}
+
+		return {
+			element,
+			get available() {
+				return groups.length > 0;
+			},
+			get values() {
+				return [...selected.values()];
+			},
+			clear() {
+				selected.clear();
+			},
+			update(next = []) {
+				groups = next;
+				if (!groups.length) element.hidden = true;
+				render();
+			},
+			toggle() {
+				element.hidden = !element.hidden;
+				render();
+			},
+		};
+	}
+
 	function resultDynamics(surface, project, getQuery, onSelectResponsible) {
 		const element = node("div", "dinext-scope-dynamics");
 		element.hidden = true;
@@ -1734,7 +1858,16 @@
 	function resultToolbar(
 		frm,
 		surface,
-		{ refresh, clearFilters, dynamics, canDelete, comparison, exportResults, overdueFilter }
+		{
+			refresh,
+			clearFilters,
+			scopeFilters,
+			dynamics,
+			canDelete,
+			comparison,
+			exportResults,
+			overdueFilter,
+		}
 	) {
 		const project = frm.doc.name;
 		let deleting = false;
@@ -1800,6 +1933,18 @@
 				title: __("Clear filters"),
 				iconSvg: frappe.utils.icon("filter-x", "sm"),
 				onClick: clearFilters,
+			},
+			{
+				id: "scope-result-scope-filters",
+				type: "button",
+				title: __("Filter results by scope"),
+				iconSvg: frappe.utils.icon("filter", "sm"),
+				active: () => !scopeFilters.element.hidden,
+				disabled: () => !scopeFilters.available,
+				onClick({ table }) {
+					scopeFilters.toggle();
+					table.refreshToolbar();
+				},
 			},
 			{
 				id: "scope-result-dynamics",
@@ -1881,11 +2026,12 @@
 		let responsible = "";
 		let overdue = false;
 		const comparison = progressControls(surface, refresh);
+		const scopeFilters = resultScopeFilters(surface, refresh);
 		const dynamics = resultDynamics(surface, project, dynamicsQuery, (value) => {
 			responsible = responsible === value ? "" : value;
 			return refresh();
 		});
-		surface.root.append(charts, dynamics.element, table);
+		surface.root.append(charts, scopeFilters.element, dynamics.element, table);
 		const tableOptions = {
 			expand: "roots",
 			resultTree: true,
@@ -1897,6 +2043,7 @@
 					return refresh();
 				},
 				clearFilters,
+				scopeFilters,
 				dynamics,
 				canDelete,
 				comparison: comparison.element,
@@ -1920,6 +2067,7 @@
 		function clearFilters() {
 			responsible = "";
 			overdue = false;
+			scopeFilters.clear();
 			for (const panel of panels) panel.setValue("");
 			return refresh();
 		}
@@ -1930,6 +2078,8 @@
 			);
 			if (responsible) filters.responsible = responsible;
 			if (overdue) filters.overdue = 1;
+			const scopeItems = scopeFilters.values;
+			if (scopeItems.length) filters.scope_items = scopeItems;
 			const { reporting_date, baseline_date } = comparison.controls;
 			return {
 				project,
@@ -1973,6 +2123,7 @@
 				return;
 			}
 			if (!surface.active() || request !== revision) return;
+			scopeFilters.update(result.scope_groups);
 			const filters = JSON.parse(outerQuery.filters);
 			for (const panel of panels) {
 				const { key } = panel;

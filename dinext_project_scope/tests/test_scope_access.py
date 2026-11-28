@@ -9,12 +9,90 @@ from frappe.desk.query_report import run
 from frappe.tests.utils import FrappeTestCase
 from openpyxl import load_workbook
 
-from dinext_project_scope.analytics import dynamics, export
+from dinext_project_scope.analytics import data, dynamics, export
 from dinext_project_scope.tests.project_fixture import make_project, project_user_roles
 from dinext_project_scope.tests.scope_ui_test_helpers import create_report_fixture
 
 
 class TestScopeReportPermissions(FrappeTestCase):
+	def test_result_scope_counts_and_filters_use_readable_links(self):
+		frappe.set_user("Administrator")
+		label = f"Scope charts {token_hex(6)}"
+		project = make_project(label, label)
+		hidden = make_project(f"{label} hidden", f"{label} hidden", project.project_type)
+		functional = frappe.get_doc(doctype="Project Scope Type", enabled=1).insert(set_name=label).name
+		regional = frappe.get_doc(doctype="Project Scope Type", enabled=1).insert(
+			set_name=f"{label} regions"
+		).name
+		scope = project.append("project_scopes", {"scope_title": "Receipts", "scope_type": functional})
+		region = project.append("project_scopes", {"scope_title": "North", "scope_type": regional})
+		unused = project.append("project_scopes", {"scope_title": "South", "scope_type": regional})
+		project.save()
+		foreign = hidden.append("project_scopes", {"scope_title": "Hidden", "scope_type": regional})
+		hidden.save()
+		kind = frappe.get_doc(doctype="Project Deliverable Type", enabled=1).insert(set_name=label).name
+		category = frappe.get_doc(doctype="Project Deliverable Category", enabled=1).insert(set_name=label).name
+
+		def add_result(title, scopes):
+			return frappe.get_doc(
+				doctype=data.DELIVERABLE,
+				title=title,
+				project=project.name,
+				deliverable_type=kind,
+				category=category,
+				deliverable_scopes=[{"project_scope": item.name} for item in scopes],
+			).insert().name
+
+		receipt = add_result("Receipt portal", (scope, region))
+		add_result("Receipt reconciliation", (scope,))
+		add_result("Northern deployment", (region,))
+
+		user = frappe.get_doc(
+			doctype="User",
+			email=f"scope-charts-{token_hex(6)}@example.test",
+			first_name="Scope charts reader",
+			send_welcome_email=0,
+			roles=project_user_roles(),
+		).insert()
+		frappe.share.add("Project", project.name, user=user.name, read=1, notify=0)
+		frappe.get_doc(
+			doctype="User Permission",
+			user=user.name,
+			allow="Project",
+			for_value=project.name,
+			apply_to_all_doctypes=1,
+		).insert()
+		try:
+			frappe.set_user(user.name)
+			view = data.project_results(project.name)
+			self.assertEqual(
+				{
+					group["name"]: {item["name"]: item["count"] for item in group["items"]}
+					for group in view["scope_groups"]
+				},
+				{functional: {scope.name: 2}, regional: {region.name: 2, unused.name: 0}},
+			)
+			filters = {"scope_items": [scope.name, region.name]}
+			view = data.project_results(project.name, filters)
+			self.assertEqual([row["document"] for row in view["rows"]], [receipt])
+			self.assertEqual(dynamics.project_result_dynamics(project.name, filters)["category"]["count"], 1)
+			export.download_project_results(project.name, filters)
+			workbook = load_workbook(BytesIO(frappe.response["filecontent"]), read_only=True)
+			try:
+				values = list(workbook.active.values)
+				self.assertEqual([row[0] for row in values[1:]], ["Receipt portal"])
+			finally:
+				workbook.close()
+				for key in ("type", "filename", "filecontent"):
+					frappe.response.pop(key, None)
+			self.assertEqual(data.project_results(project.name, {"scope_items": [foreign.name]})["rows"], [])
+			with self.assertRaises(frappe.ValidationError):
+				data.project_results(project.name, {"scope_items": scope.name})
+			with self.assertRaises(frappe.PermissionError):
+				data.project_results(hidden.name, filters)
+		finally:
+			frappe.set_user("Administrator")
+
 	def test_change_impact_download_keeps_two_permitted_projects_and_excludes_the_third(self):
 		frappe.set_user("Administrator")
 		fixture = create_report_fixture(token_hex(8))

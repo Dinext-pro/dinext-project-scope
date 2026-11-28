@@ -16,7 +16,7 @@ from openpyxl.cell.text import InlineFont
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from dinext_project_scope.analytics import data, scope_tables
-from dinext_project_scope.analytics.contracts import FilterValue, ReportFilterValue
+from dinext_project_scope.analytics.contracts import ReportFilterValue
 from dinext_project_scope.analytics.reports import REPORTS, column, dataset, flatten_rows
 
 HEADER_FILL = PatternFill("solid", fgColor="FFDCE8F2")
@@ -255,7 +255,7 @@ def download(report_name: str, filters: dict[str, ReportFilterValue] | str | Non
 @frappe.whitelist(methods=["GET"])
 def download_project_results(
 	project: str,
-	filters: dict[str, FilterValue] | str | None = None,
+	filters: dict[str, ReportFilterValue] | str | None = None,
 	reporting_date: str | None = None,
 	baseline_date: str | None = None,
 	show_plan: int | str | bool = 0,

@@ -53,18 +53,10 @@ def _translated(value, context):
 	return _(value, context=context) if value else None
 
 
-def _project_child_rows(project, field, *, export=False):
-	doc = access.check_project(project)
-	if export:
-		doc.check_permission("export")
-	doc.apply_fieldlevel_read_permissions()
-	return doc.get(field) or []
-
-
 @frappe.whitelist(methods=["GET", "POST"])
 def project_constraint_profiles(project: str) -> dict[str, Participant]:
 	"""Return profiles for people linked in the readable Project constraints table."""
-	rows = _project_child_rows(project, project_scope.CONSTRAINT_TABLE)
+	rows = access.read_project_child_rows(project, project_scope.CONSTRAINT_TABLE)
 	members = [data.participant(row) for row in rows]
 	profiles = data.member_profiles(members)
 	return {
@@ -248,7 +240,7 @@ def scope_table_dataset(
 	if table == "change_requests":
 		return _change_requests(project, values)
 
-	rows = _project_child_rows(project, PROJECT_TABLES[table], export=True)
+	rows = access.read_project_child_rows(project, PROJECT_TABLES[table], export=True)
 	if names is not None:
 		allowed = set(names)
 		rows = [row for row in rows if row.name in allowed]

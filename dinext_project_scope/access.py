@@ -52,6 +52,14 @@ def check_project(project, ptype="read"):
 	return frappe.get_doc("Project", project)
 
 
+def read_project_child_rows(project, field, *, export=False):
+	doc = check_project(project)
+	if export:
+		doc.check_permission("export")
+	doc.apply_fieldlevel_read_permissions()
+	return doc.get(field) or []
+
+
 def readable_projects(user=None):
 	return frappe.get_list("Project", pluck="name", limit_page_length=0, user=user or frappe.session.user)
 

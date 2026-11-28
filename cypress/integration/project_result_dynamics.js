@@ -1,8 +1,16 @@
-import { rowLink, useReportFixture } from "../support/scope_reports";
+import {
+	chart as barChart,
+	clickChartPoint,
+	exact,
+	rowLink,
+	useReportFixture,
+} from "../support/scope_reports";
 
 const host = '[data-fieldname="custom_scope_results_html"]';
 const widget = ".dinext-scope-dynamics";
 const toggle = 'button[title="Result dynamics"]';
+const scopeWidget = ".dinext-scope-result-scope-filters";
+const scopeToggle = 'button[title="Filter results by scope"]';
 const seriesApi =
 	"**/api/method/dinext_project_scope.analytics.dynamics.project_result_dynamics?*";
 const treeApi = "**/api/method/dinext_project_scope.analytics.data.project_results?*";
@@ -47,6 +55,25 @@ function clickTreemapTile(value) {
 	});
 }
 
+function clickScopeItem(type, value) {
+	clickChartPoint(exact(type), (instance) => {
+		const option = instance.getOption();
+		const index = option.yAxis[0].data.indexOf(value);
+		const count = option.series[0].data[index].value;
+		return instance.convertToPixel({ seriesIndex: 0 }, [count / 2, value]);
+	});
+}
+
+function assertScopeBars(type, expected) {
+	barChart(exact(type)).should(([element]) => {
+		const chart = element.ownerDocument.defaultView.echarts.getInstanceByDom(element);
+		const option = chart.getOption();
+		expect(option.series[0].type).to.eq("bar");
+		expect(option.yAxis[0].type).to.eq("category");
+		expect(option.series[0].data.map(({ name, value }) => [name, value])).to.deep.eq(expected);
+	});
+}
+
 function simulateFullscreen() {
 	// A scripted Cypress click cannot grant browser activation for requestFullscreen.
 	cy.window().then((view) => {
@@ -71,6 +98,126 @@ function simulateFullscreen() {
 
 describe("Project result dynamics", () => {
 	const fixture = useReportFixture();
+
+	it("opens one scope filter chart per type with linked result counts", () => {
+		cy.login(fixture.actor, fixture.password);
+		openResults(fixture.project);
+		cy.get(scopeWidget).should("not.be.visible");
+		cy.get(host + " " + scopeToggle)
+			.should("have.attr", "aria-pressed", "false")
+			.next()
+			.should("have.attr", "title", "Result dynamics");
+		cy.get(host + " " + scopeToggle).click();
+		cy.get(host + " " + scopeToggle).should("have.attr", "aria-pressed", "true");
+		cy.get(scopeWidget)
+			.should("be.visible")
+			.prev()
+			.should("have.class", "dinext-scope-charts");
+		cy.get(scopeWidget).next().should("have.class", "dinext-scope-dynamics");
+		cy.get(scopeWidget).find("select").should("not.exist");
+		cy.get(scopeWidget).find(".dinext-scope-chart-card").should("have.length", 2);
+		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 2]]);
+		assertScopeBars(fixture.title + " secondary", [
+			[fixture.title + " rollout locations", 2],
+			[fixture.title + " training locations", 0],
+		]);
+	});
+
+	it("combines scope filters across the results tree, charts, and Excel", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		cy.intercept(
+			"GET",
+			"**/api/method/dinext_project_scope.analytics.export.download_project_results?*"
+		).as("resultsExcel");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(host + " " + scopeToggle).click();
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics");
+		clickScopeItem(fixture.title, fixture.scope);
+		cy.wait("@tree").its("response.body.message.counts.category").should("have.length", 1);
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 2);
+		rowLink(fixture.title + " result").should("exist");
+		rowLink(fixture.title + " peer").should("exist");
+		rowLink(fixture.title + " shared component").should("not.exist");
+
+		const filtered = [fixture.scope, fixture.rollout_scope];
+		clickScopeItem(fixture.title + " secondary", fixture.rollout_scope);
+		cy.wait("@tree").then(({ request, response }) => {
+			expect(JSON.parse(request.query.filters).scope_items).to.deep.eq(filtered);
+			expect(response.body.message.counts.status.map(({ count }) => count)).to.deep.eq([1]);
+		});
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 1);
+		rowLink(fixture.title + " peer").should("not.exist");
+		cy.get(host + " .dinext-scope-donut-count").should(($counts) => {
+			expect([...$counts].map((node) => node.textContent)).to.deep.eq(["1", "1", "1"]);
+		});
+		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select(
+			fixture.title + " secondary"
+		);
+		cy.wait("@tree").its("response.body.message.rows").should("be.empty");
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 0);
+		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select("");
+		cy.wait("@tree");
+		cy.wait("@dynamics");
+
+		cy.get(host + ' button[title="Export XLSX"]').click();
+		cy.wait("@resultsExcel").then(({ request, response }) => {
+			expect(response.statusCode).to.eq(200);
+			expect(JSON.parse(request.query.filters).scope_items).to.deep.eq(filtered);
+		});
+		cy.readFile(Cypress.config("downloadsFolder") + "/project-results.xlsx", null).should(
+			(workbook) => expect(workbook.slice(0, 2).toString()).to.eq("PK")
+		);
+		clickScopeItem(fixture.title + " secondary", fixture.rollout_scope);
+		cy.wait("@tree").then(({ request }) => {
+			expect(JSON.parse(request.query.filters).scope_items).to.deep.eq([fixture.scope]);
+		});
+		cy.wait("@dynamics");
+		rowLink(fixture.title + " peer").should("exist");
+		cy.get(host + ' button[title="Clear filters"]').click();
+		cy.wait("@tree").then(({ request }) => {
+			expect(JSON.parse(request.query.filters)).not.to.have.property("scope_items");
+		});
+		rowLink(fixture.title + " shared component").should("exist");
+	});
+
+	it("keeps the selected scope when hiding and reopening its charts in fullscreen", () => {
+		cy.viewport(1440, 900);
+		cy.intercept("GET", treeApi).as("tree");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		simulateFullscreen();
+		cy.get(host + ' button[title="Fullscreen"]').click();
+		const viewport = host + " .dinext-table--fullscreen .ag-body-viewport";
+		let closedHeight;
+		cy.get(viewport).then(([body]) => {
+			closedHeight = body.clientHeight;
+		});
+		cy.get(host + " " + scopeToggle).click();
+		cy.get(viewport).should(([body]) => {
+			expect(body.clientHeight).to.be.within(50, closedHeight - 20);
+		});
+		clickScopeItem(fixture.title + " secondary", fixture.rollout_scope);
+		cy.wait("@tree");
+		cy.get(host + " " + scopeToggle).click();
+		cy.get(scopeWidget).should("not.be.visible");
+		cy.get(viewport).should(([body]) =>
+			expect(body.clientHeight).to.be.closeTo(closedHeight, 2)
+		);
+		rowLink(fixture.title + " shared component").should("exist");
+		cy.get(host + " " + scopeToggle).click();
+		barChart(exact(fixture.title + " secondary")).should(([element]) => {
+			const option = element.ownerDocument.defaultView.echarts
+				.getInstanceByDom(element)
+				.getOption();
+			const [selected, unselected] = option.series[0].data;
+			expect(selected.itemStyle.opacity).to.be.greaterThan(unselected.itemStyle.opacity);
+		});
+		cy.get(host + ' button[title="Exit fullscreen"]').should("be.visible");
+	});
 
 	it("filters the other charts and results from a highlighted treemap tile", () => {
 		cy.login(fixture.actor, fixture.password);

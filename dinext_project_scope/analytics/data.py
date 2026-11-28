@@ -13,11 +13,13 @@ from dinext_project_scope import deliverable_structure as work_structure
 from dinext_project_scope.analytics.contracts import (
 	DeliverableProgressResponse,
 	DistributionItem,
-	FilterValue,
 	Participant,
 	ProjectResultsResponse,
+	ReportFilterValue,
 	ResultFiltersFormInput,
 	ResultRow,
+	ResultScopeGroup,
+	ResultScopeItem,
 	RootProgressResponse,
 )
 
@@ -98,8 +100,10 @@ def normalize_filters(filters=None, *, list_fields=()):
 	return values
 
 
-def normalize_result_filters(filters: dict[str, FilterValue] | str | None) -> ResultFiltersFormInput:
-	values = normalize_filters(filters).copy()
+def normalize_result_filters(filters: dict[str, ReportFilterValue] | str | None) -> ResultFiltersFormInput:
+	values = normalize_filters(filters, list_fields=("scope_items",)).copy()
+	if "scope_items" in values and not isinstance(values["scope_items"], list):
+		frappe.throw(_("Invalid report filters."))
 	for key in RESULT_FILTERS:
 		if values.get(key) == ONLY_EMPTY:
 			values.pop(key)
@@ -444,20 +448,60 @@ def distribution(rows, key) -> list[DistributionItem]:
 	]
 
 
-def matching_results(deliverables, filters, today):
+def load_result_scopes(project, deliverables):
+	from dinext_project_scope.access import read_project_child_rows
+	from dinext_project_scope.project_scope import SCOPE_TABLE
+
+	items = {
+		row.name: row for row in read_project_child_rows(project, SCOPE_TABLE) if row.get("scope_type")
+	}
+	if not items:
+		return items, {}
+	links = child_rows(
+		"Deliverable Scope", deliverables, DELIVERABLE, "deliverable_scopes", ["project_scope"]
+	)
+	return items, {
+		name: {link.project_scope for link in rows if link.project_scope in items}
+		for name, rows in links.items()
+	}
+
+
+def result_scope_groups(items, scope_links) -> list[ResultScopeGroup]:
+	counts = Counter(item for links in scope_links.values() for item in links)
+	groups: dict[str, list[ResultScopeItem]] = defaultdict(list)
+	for name, row in items.items():
+		groups[row.scope_type].append({"name": name, "label": row.scope_title or name, "count": counts[name]})
+	return [{"name": name, "items": rows} for name, rows in groups.items()]
+
+
+def matching_results(deliverables, filters, today, *, scope_links=None):
+	selected = set(filters.get("scope_items", ()))
+	scope_links = scope_links or {}
+	overdue = cint(filters.get("overdue"))
 	return {
 		name: row
 		for name, row in deliverables.items()
-		if matches(row, filters, RESULT_FILTERS) and (not cint(filters.get("overdue")) or is_late(row, today))
+		if matches(row, filters, RESULT_FILTERS)
+		and (not overdue or is_late(row, today))
+		and (not selected or selected.issubset(scope_links.get(name, ())))
 	}
 
 
 def results_view(
-	deliverables, structure, tasks, responsibles, filters, today=None, *, other_work=None, assigned_work=None
+	deliverables,
+	structure,
+	tasks,
+	responsibles,
+	filters,
+	today=None,
+	*,
+	other_work=None,
+	assigned_work=None,
+	scope_links=None,
 ):
 	today = today or getdate()
 	# Compute the filtered document set once; a document may appear in more than one branch.
-	matching = matching_results(deliverables, filters, today)
+	matching = matching_results(deliverables, filters, today, scope_links=scope_links)
 	if responsible := filters.get("responsible"):
 		matching = {
 			name: row
@@ -775,7 +819,7 @@ def available_tasks(project, structure):
 @frappe.whitelist(methods=["GET"])
 def project_results(
 	project: str,
-	filters: dict[str, FilterValue] | str | None = None,
+	filters: dict[str, ReportFilterValue] | str | None = None,
 	reporting_date: str | None = None,
 	baseline_date: str | None = None,
 	show_plan: int | str | bool = 0,
@@ -804,6 +848,7 @@ def project_results(
 	responsibles = result_tree_responsibles(load_assignments(deliverables), codes) if codes else {}
 	tasks = available_tasks(project, structure)
 	other_work = available_other_work(project, structure)
+	scope_items, scope_links = load_result_scopes(project, deliverables)
 	rows, counts = results_view(
 		deliverables,
 		structure,
@@ -812,6 +857,7 @@ def project_results(
 		filters,
 		other_work=other_work,
 		assigned_work=work_assignees(tasks, other_work),
+		scope_links=scope_links,
 	)
 	add_result_progress(rows, reporting, baseline, show_plan, today)
 	return {
@@ -823,6 +869,7 @@ def project_results(
 		},
 		"counts": counts,
 		"options": {key: distribution(deliverables.values(), key) for key in RESULT_FILTERS},
+		"scope_groups": result_scope_groups(scope_items, scope_links),
 		"progress": root_progress(deliverables, structure),
 	}
 

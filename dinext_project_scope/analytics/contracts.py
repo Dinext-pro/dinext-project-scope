@@ -21,6 +21,7 @@ class ResultFiltersFormInput(TypedDict, total=False):
 	category_missing: int
 	responsible: str
 	overdue: int
+	scope_items: list[str]
 
 
 class ReportFiltersFormInput(ResultFiltersFormInput, total=False):
@@ -99,6 +100,15 @@ class DistributionItem(TypedDict):
 	count: int
 
 
+class ResultScopeItem(DistributionItem):
+	label: str
+
+
+class ResultScopeGroup(TypedDict):
+	name: str
+	items: list[ResultScopeItem]
+
+
 class ResultComparison(TypedDict):
 	reporting_date: str
 	baseline_date: str | None
@@ -116,6 +126,7 @@ class ProjectResultsResponse(TypedDict):
 	comparison: ResultComparison
 	counts: dict[str, list[DistributionItem]]
 	options: dict[str, list[DistributionItem]]
+	scope_groups: list[ResultScopeGroup]
 	progress: RootProgressResponse
 
 

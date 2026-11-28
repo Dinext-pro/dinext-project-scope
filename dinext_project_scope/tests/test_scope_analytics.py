@@ -371,6 +371,7 @@ class TestScopeAnalytics(TestCase):
 		with (
 			patch.object(data, "project_ids", return_value=["p1"]),
 			patch.object(data, "get_deliverables", return_value=deliverables),
+			patch.object(data, "load_result_scopes", return_value=({}, {})),
 			patch.object(data, "load_structure", return_value=structure),
 			patch.object(data, "load_assignments", return_value=assignments),
 			patch.object(

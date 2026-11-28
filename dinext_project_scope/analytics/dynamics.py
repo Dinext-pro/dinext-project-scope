@@ -12,8 +12,8 @@ from dinext_project_scope.analytics import data
 from dinext_project_scope.analytics.contracts import (
 	CategoryDynamics,
 	DynamicsSeries,
-	FilterValue,
 	ProjectResultDynamicsResponse,
+	ReportFilterValue,
 	ResponsibleItem,
 )
 
@@ -23,7 +23,7 @@ TREND_HORIZON = 90
 @frappe.whitelist(methods=["GET"])
 def project_result_dynamics(
 	project: str,
-	filters: dict[str, FilterValue] | str | None = None,
+	filters: dict[str, ReportFilterValue] | str | None = None,
 	reporting_date: str | None = None,
 	baseline_date: str | None = None,
 ) -> ProjectResultDynamicsResponse:
@@ -34,7 +34,8 @@ def project_result_dynamics(
 	cutoff = min(reporting, today)
 	filters = data.normalize_result_filters(filters)
 	deliverables = data.get_deliverables(projects)
-	matching = data.matching_results(deliverables, filters, today)
+	scope_links = data.load_result_scopes(project, deliverables)[1] if filters.get("scope_items") else {}
+	matching = data.matching_results(deliverables, filters, today, scope_links=scope_links)
 	groups, labels = responsible_groups(matching)
 	responsible = filters.get("responsible") or ""
 

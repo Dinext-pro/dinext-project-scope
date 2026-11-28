@@ -254,11 +254,13 @@ def create_report_fixture(run_id):
 		},
 	)
 	secondary_scope_type = _named("Project Scope Type", other_category).name
-	for label in ("rollout locations", "training locations"):
+	rollout_scope, training_scope = [
 		project.append(
 			"project_scopes",
 			{"scope_title": f"{prefix} {label}", "scope_type": secondary_scope_type},
 		)
+		for label in ("rollout locations", "training locations")
+	]
 	assumption = project.append(
 		"project_constraints",
 		{
@@ -350,6 +352,7 @@ def create_report_fixture(run_id):
 		leaf_kind,
 		work=work.name,
 		deliverable_responsibles=shared_responsibles,
+		deliverable_scopes=[{"project_scope": rollout_scope.name}],
 	)
 	result = _result(
 		project.name,
@@ -360,10 +363,18 @@ def create_report_fixture(run_id):
 		work=shared.name,
 		deliverable_requirements=[{"project_requirement": name} for name in (parent.name, child.name)],
 		deliverable_responsibles=assigned,
-		deliverable_scopes=[{"project_scope": scope.name}],
+		deliverable_scopes=[{"project_scope": row.name} for row in (scope, rollout_scope)],
 		deliverable_constraints=[{"project_constraint": assumption.name}],
 	)
-	peer = _result(project.name, prefix, "peer", category, kind, work=shared.name)
+	peer = _result(
+		project.name,
+		prefix,
+		"peer",
+		category,
+		kind,
+		work=shared.name,
+		deliverable_scopes=[{"project_scope": scope.name}],
+	)
 	work.reload()  # The child Task updates the group's dependency list on insert.
 	work.progress = 20
 	work.save()
@@ -465,6 +476,8 @@ def create_report_fixture(run_id):
 		baseline_date=str(baseline_date),
 		later_planned_end=str(add_days(getdate(), 7)),
 		scope=scope.name,
+		rollout_scope=rollout_scope.name,
+		training_scope=training_scope.name,
 		assumption=assumption.name,
 		assumption_verification_note=verified_assumption.verification_note,
 		assumption_review_date=str(verified_assumption.review_date),
