@@ -147,6 +147,17 @@
 				if (surfaces.get(host) === surface) surfaces.delete(host);
 			},
 			registerChart(element, option, onMount) {
+				const existing = charts.get(element);
+				if (existing) {
+					existing.option = option;
+					existing.onMount = onMount;
+					if (existing.instance) {
+						existing.instance.setOption(option(), { notMerge: true });
+					} else {
+						mount(element);
+					}
+					return;
+				}
 				charts.set(element, { option, onMount, instance: null });
 				resize?.observe(element);
 				mount(element);
@@ -966,19 +977,19 @@
 					];
 				}
 				panel.setValue(selected);
-				panel.clear();
 				const onSelect = ({ name }) => panel.toggle(name);
 				if (horizontal) {
+					panel.clear();
 					drawBars(surface, chart, options, {
 						formatLabel: display,
 						onSelect,
 						isHighlighted: (name) => !selected || selected === optionValue(name),
 					});
 				} else if (chartType === "timeline") {
+					panel.clear();
 					drawTimeline(surface, chart, counts, onSelect);
 				} else {
 					drawDonut(surface, chart, counts, onSelect, {
-						legend: false,
 						formatLabel: display,
 						palette: () =>
 							document.documentElement.dataset.theme === "dark"
@@ -991,52 +1002,31 @@
 		return panel;
 	}
 
-	function drawDonut(
-		surface,
-		container,
-		items,
-		onSelect,
-		{ legend = true, formatLabel = (name) => name, palette = () => chartPalette } = {}
-	) {
-		if (!items.length) {
-			container.append(node("div", "dinext-scope-empty", __("No data")));
-			return;
+	function drawDonut(surface, container, items, onSelect, { formatLabel, palette }) {
+		let plot = container.querySelector(".dinext-scope-donut-plot");
+		if (!plot) {
+			plot = node("div", "dinext-scope-donut-plot");
+			const chart = node("div", "dinext-scope-chart dinext-scope-chart--donut");
+			const count = node("span", "dinext-scope-donut-count");
+			count.setAttribute("aria-hidden", "true");
+			plot.append(chart, count);
+			container.append(plot);
 		}
-		const chart = node("div", "dinext-scope-chart dinext-scope-chart--donut");
-		const describeChart = !onSelect || !legend;
-		chart.setAttribute("aria-hidden", String(!describeChart));
+		const [chart, count] = plot.children;
 		const data = items.map((item) => ({
+			id: item.name,
 			name: item.label || formatLabel(item.name) || __("Not specified"),
 			value: item.count,
 		}));
-		const total = String(data.reduce((sum, item) => sum + item.value, 0));
-		const count = node("span", "dinext-scope-donut-count", total);
-		count.setAttribute("aria-hidden", "true");
-		const plot = node("div", "dinext-scope-donut-plot");
-		plot.append(chart, count);
-		container.append(plot);
-		if (legend) {
-			const colors = palette();
-			const labels = node("div", "dinext-scope-chart-legend");
-			for (const [index, item] of data.entries()) {
-				const label = `${item.name} · ${item.value}`;
-				const action = onSelect
-					? button(label, () => onSelect(items[index]), "dinext-scope-legend-item")
-					: node("span", "dinext-scope-legend-item", label);
-				const color = node("span", "dinext-scope-legend-dot");
-				color.style.setProperty("--scope-legend-color", colors[index % colors.length]);
-				action.prepend(color);
-				labels.append(action);
-			}
-			container.append(labels);
-		}
+		count.dataset.total = String(data.reduce((sum, item) => sum + item.value, 0));
+		count.textContent = count.dataset.total;
 		surface.registerChart(
 			chart,
 			() => ({
 				color: palette(),
 				backgroundColor: "transparent",
 				animation: false,
-				aria: { enabled: describeChart },
+				aria: { enabled: true },
 				tooltip: {
 					trigger: "item",
 					renderMode: "html",
@@ -1058,19 +1048,14 @@
 			}),
 			(instance) => {
 				const showTotal = () => {
-					count.textContent = total;
+					count.textContent = count.dataset.total;
 				};
-				showTotal();
 				instance.on("mouseover", "series.pie", ({ value }) => {
 					count.textContent = String(value);
 				});
 				instance.on("mouseout", "series.pie", showTotal);
 				instance.on("globalout", showTotal);
-				if (onSelect) {
-					instance.on("click", "series.pie", ({ dataIndex }) =>
-						onSelect(items[dataIndex])
-					);
-				}
+				instance.on("click", "series.pie", ({ data }) => onSelect({ name: data.id }));
 			}
 		);
 	}
@@ -1089,9 +1074,13 @@
 			(a, b) => b.count - a.count || formatLabel(a.name).localeCompare(formatLabel(b.name))
 		);
 		const orientation = vertical ? "vertical" : "horizontal";
-		const chart = node("div", "dinext-scope-chart dinext-scope-chart--" + orientation);
+		const className = "dinext-scope-chart--" + orientation;
+		let chart = container.querySelector("." + className);
+		if (!chart) {
+			chart = node("div", "dinext-scope-chart " + className);
+			container.append(chart);
+		}
 		if (!vertical) chart.style.setProperty("--scope-bar-rows", ordered.length);
-		container.append(chart);
 		surface.registerChart(
 			chart,
 			() => {
@@ -1167,6 +1156,7 @@
 							},
 							...(vertical && { labelLayout: { hideOverlap: true } }),
 							data: ordered.map(({ name, count }) => ({
+								id: name,
 								name: formatLabel(name),
 								value: count,
 								itemStyle: {
@@ -1182,7 +1172,7 @@
 				};
 			},
 			(instance) =>
-				instance.on("click", "series.bar", ({ dataIndex }) => onSelect(ordered[dataIndex]))
+				instance.on("click", "series.bar", ({ data }) => onSelect({ name: data.id }))
 		);
 	}
 
@@ -1496,6 +1486,7 @@
 		element.setAttribute("role", "region");
 		element.setAttribute("aria-label", __("Filter results by scope"));
 		const selected = new Map();
+		const cards = new Map();
 		let groups = [];
 		let rendered;
 
@@ -1504,23 +1495,27 @@
 			const key = JSON.stringify([groups, [...selected]]);
 			if (rendered === key) return;
 			rendered = key;
-			for (const chart of element.querySelectorAll(".dinext-scope-chart")) {
-				surface.unregisterChart(chart);
-			}
 			const typeLabel = (name) => __(name, null, "Project Scope Type");
 			const typeIds = groups.map(({ name }) => name).sort();
+			for (const [name, card] of cards) {
+				if (typeIds.includes(name)) continue;
+				surface.unregisterChart(card.querySelector(".dinext-scope-chart"));
+				card.remove();
+				cards.delete(name);
+			}
 			const ordered = [...groups].sort((a, b) =>
 				typeLabel(a.name).localeCompare(typeLabel(b.name))
 			);
-			const cards = ordered.map(({ name, items }) => {
-				const card = node("section", "dinext-scope-chart-card");
-				const heading = node("h4", "dinext-scope-heading", typeLabel(name));
-				heading.title = heading.textContent;
-				card.append(heading);
-				return { card, name, items };
-			});
-			element.replaceChildren(...cards.map(({ card }) => card));
-			for (const { card, name, items } of cards) {
+			for (const [index, { name, items }] of ordered.entries()) {
+				let card = cards.get(name);
+				if (!card) {
+					card = node("section", "dinext-scope-chart-card");
+					const heading = node("h4", "dinext-scope-heading", typeLabel(name));
+					heading.title = heading.textContent;
+					card.append(heading);
+					cards.set(name, card);
+					element.insertBefore(card, element.children[index] || null);
+				}
 				const labels = new Map(items.map((item) => [item.name, item.label]));
 				drawBars(surface, card, items, {
 					vertical: true,
@@ -1631,22 +1626,22 @@
 			const renderKey = JSON.stringify([group, dateRange]);
 			if (panel.rendered === renderKey) return;
 			panel.rendered = renderKey;
-			surface.unregisterChart(chart);
 			const fileKey = key === "category" ? `${key}-${data.reporting_date}` : key;
 			const filename = `${project}-result-dynamics-${fileKey}`.replace(/[<>:"/\\|?*]/g, "-");
+			const emptyChart = () => ({ animation: false });
 			if (key === "responsible") {
 				note.textContent = group.items.length ? "" : __("No records match the filters.");
-				if (group.items.length) {
-					surface.registerChart(
-						chart,
-						() => resultTreemapOption(chart, group, filename),
-						(instance) => {
-							instance.on("click", "series.treemap", ({ data }) => {
-								if (data?.id) onSelectResponsible(data.id);
-							});
-						}
-					);
-				}
+				surface.registerChart(
+					chart,
+					group.items.length
+						? () => resultTreemapOption(chart, group, filename)
+						: emptyChart,
+					(instance) => {
+						instance.on("click", "series.treemap", ({ data }) => {
+							if (data?.id) onSelectResponsible(data.id);
+						});
+					}
+				);
 				return;
 			}
 
@@ -1659,11 +1654,12 @@
 				if (!hasActual) notes.push(__("No actual progress has been recorded."));
 			}
 			note.textContent = notes.join(" · ");
-			if (group.series.planned.length || hasActual) {
-				surface.registerChart(chart, () =>
-					resultDynamicsOption(chart, group, data, filename)
-				);
-			}
+			surface.registerChart(
+				chart,
+				group.series.planned.length || hasActual
+					? () => resultDynamicsOption(chart, group, data, filename)
+					: emptyChart
+			);
 		}
 	}
 

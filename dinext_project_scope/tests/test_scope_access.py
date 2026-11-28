@@ -25,6 +25,7 @@ class TestScopeReportPermissions(FrappeTestCase):
 			set_name=f"{label} regions"
 		).name
 		scope = project.append("project_scopes", {"scope_title": "Receipts", "scope_type": functional})
+		dispatch = project.append("project_scopes", {"scope_title": "Dispatch", "scope_type": functional})
 		region = project.append("project_scopes", {"scope_title": "North", "scope_type": regional})
 		unused = project.append("project_scopes", {"scope_title": "South", "scope_type": regional})
 		project.save()
@@ -32,20 +33,29 @@ class TestScopeReportPermissions(FrappeTestCase):
 		hidden.save()
 		kind = frappe.get_doc(doctype="Project Deliverable Type", enabled=1).insert(set_name=label).name
 		category = frappe.get_doc(doctype="Project Deliverable Category", enabled=1).insert(set_name=label).name
+		deployment = frappe.get_doc(doctype="Project Deliverable Category", enabled=1).insert(
+			set_name=f"{label} deployment"
+		).name
 
-		def add_result(title, scopes):
+		def add_result(title, scopes, result_category=category):
 			return frappe.get_doc(
 				doctype=data.DELIVERABLE,
 				title=title,
 				project=project.name,
 				deliverable_type=kind,
-				category=category,
+				category=result_category,
 				deliverable_scopes=[{"project_scope": item.name} for item in scopes],
 			).insert().name
 
 		receipt = add_result("Receipt portal", (scope, region))
 		add_result("Receipt reconciliation", (scope,))
-		add_result("Northern deployment", (region,))
+		add_result("Northern deployment", (dispatch, region), deployment)
+
+		def chart_counts(view):
+			return {
+				group["name"]: {item["name"]: item["count"] for item in group["items"]}
+				for group in view["scope_groups"]
+			}
 
 		user = frappe.get_doc(
 			doctype="User",
@@ -66,15 +76,33 @@ class TestScopeReportPermissions(FrappeTestCase):
 			frappe.set_user(user.name)
 			view = data.project_results(project.name)
 			self.assertEqual(
-				{
-					group["name"]: {item["name"]: item["count"] for item in group["items"]}
-					for group in view["scope_groups"]
-				},
-				{functional: {scope.name: 2}, regional: {region.name: 2, unused.name: 0}},
+				chart_counts(view),
+				{functional: {scope.name: 2, dispatch.name: 1}, regional: {region.name: 2, unused.name: 0}},
+			)
+			self.assertEqual(
+				chart_counts(data.project_results(project.name, {"category": deployment})),
+				{functional: {scope.name: 0, dispatch.name: 1}, regional: {region.name: 1, unused.name: 0}},
 			)
 			filters = {"scope_items": [scope.name, region.name]}
 			view = data.project_results(project.name, filters)
 			self.assertEqual([row["document"] for row in view["rows"]], [receipt])
+			self.assertEqual(
+				chart_counts(view),
+				{functional: {scope.name: 1, dispatch.name: 1}, regional: {region.name: 1, unused.name: 0}},
+			)
+			empty_counts = {
+				functional: {scope.name: 0, dispatch.name: 0},
+				regional: {region.name: 0, unused.name: 0},
+			}
+			for excluded in (
+				{"responsible": f"User:{user.name}"},
+				{"overdue": 1},
+				{"scope_items": [foreign.name]},
+			):
+				with self.subTest(filters=excluded):
+					empty_view = data.project_results(project.name, excluded)
+					self.assertEqual(empty_view["rows"], [])
+					self.assertEqual(chart_counts(empty_view), empty_counts)
 			self.assertEqual(dynamics.project_result_dynamics(project.name, filters)["category"]["count"], 1)
 			export.download_project_results(project.name, filters)
 			workbook = load_workbook(BytesIO(frappe.response["filecontent"]), read_only=True)
@@ -85,7 +113,6 @@ class TestScopeReportPermissions(FrappeTestCase):
 				workbook.close()
 				for key in ("type", "filename", "filecontent"):
 					frappe.response.pop(key, None)
-			self.assertEqual(data.project_results(project.name, {"scope_items": [foreign.name]})["rows"], [])
 			with self.assertRaises(frappe.ValidationError):
 				data.project_results(project.name, {"scope_items": scope.name})
 			with self.assertRaises(frappe.PermissionError):

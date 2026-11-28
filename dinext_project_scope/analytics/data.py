@@ -466,24 +466,36 @@ def load_result_scopes(project, deliverables):
 	}
 
 
-def result_scope_groups(items, scope_links) -> list[ResultScopeGroup]:
-	counts = Counter(item for links in scope_links.values() for item in links)
+def result_scope_groups(items, scope_links, candidates, selected) -> list[ResultScopeGroup]:
+	"""Count each scope item against the current filters, omitting its own scope type."""
+	required = {
+		scope_type: {name for name in selected if name not in items or items[name].scope_type != scope_type}
+		for scope_type in {row.scope_type for row in items.values()}
+	}
+	counts = Counter()
+	for name in candidates:
+		links = scope_links.get(name, ())
+		for item in links:
+			if required[items[item].scope_type].issubset(links):
+				counts[item] += 1
 	groups: dict[str, list[ResultScopeItem]] = defaultdict(list)
 	for name, row in items.items():
 		groups[row.scope_type].append({"name": name, "label": row.scope_title or name, "count": counts[name]})
 	return [{"name": name, "items": rows} for name, rows in groups.items()]
 
 
-def matching_results(deliverables, filters, today, *, scope_links=None):
+def matching_results(deliverables, filters, today, *, scope_links=None, responsibles=None):
 	selected = set(filters.get("scope_items", ()))
 	scope_links = scope_links or {}
 	overdue = cint(filters.get("overdue"))
+	responsible = filters.get("responsible") if responsibles is not None else None
 	return {
 		name: row
 		for name, row in deliverables.items()
 		if matches(row, filters, RESULT_FILTERS)
 		and (not overdue or is_late(row, today))
 		and (not selected or selected.issubset(scope_links.get(name, ())))
+		and (not responsible or matches_result_responsible(responsibles.get(name, {}), responsible))
 	}
 
 
@@ -501,13 +513,9 @@ def results_view(
 ):
 	today = today or getdate()
 	# Compute the filtered document set once; a document may appear in more than one branch.
-	matching = matching_results(deliverables, filters, today, scope_links=scope_links)
-	if responsible := filters.get("responsible"):
-		matching = {
-			name: row
-			for name, row in matching.items()
-			if matches_result_responsible(responsibles.get(name, {}), responsible)
-		}
+	matching = matching_results(
+		deliverables, filters, today, scope_links=scope_links, responsibles=responsibles
+	)
 	visible_structure = {
 		name: [slot for slot in slots if slot.get("element") or not cint(slot.get("is_optional"))]
 		for name, slots in structure.items()
@@ -855,11 +863,18 @@ def project_results(
 		tasks,
 		responsibles,
 		filters,
+		today,
 		other_work=other_work,
 		assigned_work=work_assignees(tasks, other_work),
 		scope_links=scope_links,
 	)
 	add_result_progress(rows, reporting, baseline, show_plan, today)
+	scope_groups = []
+	if scope_items:
+		candidates = matching_results(
+			deliverables, {**filters, "scope_items": []}, today, responsibles=responsibles
+		)
+		scope_groups = result_scope_groups(scope_items, scope_links, candidates, filters.get("scope_items", ()))
 	return {
 		"rows": cast(list[ResultRow], rows),
 		"comparison": {
@@ -869,7 +884,7 @@ def project_results(
 		},
 		"counts": counts,
 		"options": {key: distribution(deliverables.values(), key) for key in RESULT_FILTERS},
-		"scope_groups": result_scope_groups(scope_items, scope_links),
+		"scope_groups": scope_groups,
 		"progress": root_progress(deliverables, structure),
 	}
 

@@ -59,8 +59,10 @@ function clickScopeItem(type, value) {
 	clickChartPoint(exact(type), (instance) => {
 		const option = instance.getOption();
 		const index = option.xAxis[0].data.indexOf(value);
-		const count = option.series[0].data[index].value;
-		return instance.convertToPixel({ seriesIndex: 0 }, [value, count / 2]);
+		expect(index, "scope item on the axis").to.be.at.least(0);
+		const data = instance.getModel().getSeriesByIndex(0).getData();
+		const { x, y, width, height } = data.getItemLayout(index);
+		return [x + width / 2, y + height / 2];
 	});
 }
 
@@ -249,6 +251,126 @@ describe("Project result dynamics", () => {
 			expect(selected.itemStyle.opacity).to.be.greaterThan(unselected.itemStyle.opacity);
 			expect(selected.itemStyle.borderWidth).to.be.greaterThan(0);
 		});
+		cy.get(host + ' button[title="Exit fullscreen"]').should("be.visible");
+	});
+
+	it("updates linked result charts in place when another chart filters the results", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		simulateFullscreen();
+		cy.get(host + ' button[title="Fullscreen"]').click();
+		cy.get(host + " " + scopeToggle).click();
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics");
+
+		const charts = () => cy.get(host + " .dinext-scope-chart");
+		const currentChart = (element) =>
+			element.ownerDocument.defaultView.echarts.getInstanceByDom(element);
+		let initialCharts;
+		charts()
+			.should(($charts) => {
+				expect($charts).to.have.length(7);
+				for (const element of $charts) expect(currentChart(element)).to.exist;
+			})
+			.then(($charts) => {
+				initialCharts = [...$charts].map((element) => ({
+					instance: currentChart(element),
+					canvas: element.querySelector("canvas"),
+				}));
+			});
+
+		const assertChartsReused = () =>
+			charts().should(($charts) => {
+				expect($charts).to.have.length(initialCharts.length);
+				[...$charts].forEach((element, index) => {
+					expect(currentChart(element)).to.eq(initialCharts[index].instance);
+					expect(element.querySelector("canvas")).to.eq(initialCharts[index].canvas);
+					expect(currentChart(element).getOption().animation).to.eq(false);
+				});
+			});
+		const clickCategory = () =>
+			clickChartPoint(exact("Deliverables by category"), (instance) => {
+				const index = instance
+					.getOption()
+					.series[0].data.findIndex(({ name }) => name === fixture.title);
+				expect(index, "category segment").to.be.at.least(0);
+				const {
+					cx,
+					cy: centerY,
+					startAngle,
+					endAngle,
+					r,
+					r0,
+				} = instance.getModel().getSeriesByIndex(0).getData().getItemLayout(index);
+				const angle = (startAngle + endAngle) / 2;
+				const radius = (r + r0) / 2;
+				return [cx + radius * Math.cos(angle), centerY + radius * Math.sin(angle)];
+			});
+		const secondary = fixture.title + " secondary";
+		const assertSecondary = (count) =>
+			assertScopeBars(secondary, [
+				[fixture.title + " rollout locations", count],
+				[fixture.title + " training locations", 0],
+			]);
+		const waitForCharts = () => {
+			cy.wait("@tree");
+			cy.wait("@dynamics");
+		};
+
+		clickCategory();
+		waitForCharts();
+		assertSecondary(1);
+		assertChartsReused();
+		clickCategory();
+		waitForCharts();
+		assertSecondary(2);
+
+		clickScopeItem(fixture.title, fixture.scope);
+		waitForCharts();
+		assertSecondary(1);
+		withChart("responsible", (_instance, option) => {
+			expect(option.series[0].data.map(({ id }) => id)).not.to.include(
+				"Contact:" + fixture.contact
+			);
+		});
+		clickScopeItem(fixture.title, fixture.scope);
+		waitForCharts();
+		clickTreemapTile("Contact:" + fixture.contact);
+		waitForCharts();
+		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 0]]);
+		assertSecondary(1);
+		assertChartsReused();
+
+		clickScopeItem(secondary, fixture.rollout_scope);
+		waitForCharts();
+		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select(
+			fixture.title
+		);
+		waitForCharts();
+		assertSecondary(0);
+		cy.get(host + " .dinext-scope-donut-count").should(($counts) =>
+			expect([...$counts].map((element) => element.textContent)).to.deep.eq(["0", "0", "0"])
+		);
+		barChart(exact(secondary)).should(([element]) => {
+			const selected = currentChart(element).getOption().series[0].data[0];
+			expect(selected.itemStyle.borderWidth).to.be.greaterThan(0);
+		});
+		assertChartsReused();
+		clickScopeItem(secondary, fixture.rollout_scope);
+		cy.wait("@tree").then(({ request }) => {
+			expect(JSON.parse(request.query.filters)).not.to.have.property("scope_items");
+		});
+		cy.wait("@dynamics");
+
+		cy.get(host + ' button[title="Clear filters"]').click();
+		waitForCharts();
+		assertSecondary(2);
+		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 2]]);
+		rowLink(fixture.title + " shared component").should("exist");
+		assertChartsReused();
 		cy.get(host + ' button[title="Exit fullscreen"]').should("be.visible");
 	});
 
