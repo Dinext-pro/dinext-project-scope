@@ -444,6 +444,74 @@ describe("Project result dynamics", () => {
 			});
 	});
 
+	it("keeps donut and treemap colors for the same value after filtering and reset", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics");
+
+		const plots = [
+			host + " .dinext-scope-charts .dinext-scope-chart--donut",
+			host + ' [data-dynamics-group="responsible"] .dinext-scope-chart',
+		].join(", ");
+		const colors = ($plots) =>
+			[...$plots].map((element) => {
+				const instance =
+					element.ownerDocument.defaultView.echarts.getInstanceByDom(element);
+				const series = instance?.getModel()?.getSeriesByIndex(0);
+				expect(series, "rendered chart series").to.exist;
+				const data = series.getData();
+				const values =
+					series.subType === "treemap"
+						? data.tree.root.children.map((tile) => [tile.getId(), tile.dataIndex])
+						: instance
+								.getOption()
+								.series[0].data.map(({ name }, index) => [name, index]);
+				return Object.fromEntries(
+					values.map(([name, index]) => {
+						const fill = data.getItemVisual(index, "style")?.fill;
+						expect(fill, name + " fill").to.be.a("string").and.not.be.empty;
+						return [name, fill];
+					})
+				);
+			});
+
+		let initial;
+		cy.get(plots)
+			.should(($plots) => {
+				expect($plots).to.have.length(4);
+				const fills = colors($plots);
+				expect(Object.keys(fills[0])).to.have.length(2);
+				expect(Object.keys(fills[3])).to.have.length(2);
+			})
+			.then(($plots) => {
+				initial = colors($plots);
+			});
+		const category = fixture.title + " secondary";
+		const participant = "Contact:" + fixture.contact;
+		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select(category);
+		cy.wait("@tree");
+		cy.wait("@dynamics");
+		cy.get(plots).should(($plots) => {
+			const filtered = colors($plots);
+			expect(Object.keys(filtered[0])).to.deep.eq([category]);
+			expect(Object.keys(filtered[3])).to.deep.eq([participant]);
+			filtered.forEach((series, index) => {
+				expect(Object.keys(series)).not.to.be.empty;
+				for (const [name, fill] of Object.entries(series)) {
+					expect(fill, name + " keeps its color").to.eq(initial[index][name]);
+				}
+			});
+		});
+		cy.get(host + ' button[title="Clear filters"]').click();
+		cy.wait("@tree");
+		cy.wait("@dynamics");
+		cy.get(plots).should(($plots) => expect(colors($plots)).to.deep.eq(initial));
+	});
+
 	it("fills actual progress and marks both dates on the category chart", () => {
 		cy.intercept("GET", seriesApi).as("dynamics");
 		cy.intercept("GET", treeApi).as("tree");

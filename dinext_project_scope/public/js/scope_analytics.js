@@ -33,6 +33,14 @@
 	];
 	let libraryRequest = null;
 
+	function chartValueColorIndex() {
+		const indexes = new Map();
+		return (value) => {
+			if (!indexes.has(value)) indexes.set(value, indexes.size);
+			return indexes.get(value);
+		};
+	}
+
 	function node(tag, className, text) {
 		const item = document.createElement(tag);
 		if (className) item.className = className;
@@ -925,6 +933,7 @@
 		let control;
 		let selection = "";
 		let displayedCounts = [];
+		const colorIndex = chartValueColorIndex();
 		if (!horizontal) {
 			const filter = node("div", "dinext-scope-result-filter");
 			card.append(filter);
@@ -991,6 +1000,7 @@
 					drawTimeline(surface, chart, counts, onSelect);
 				} else {
 					displayedCounts = counts;
+					for (const { name } of options) colorIndex(name);
 					drawDonut(
 						surface,
 						chart,
@@ -998,6 +1008,7 @@
 						(index) => onSelect(displayedCounts[index]),
 						{
 							formatLabel: display,
+							colorIndex,
 							palette: () =>
 								document.documentElement.dataset.theme === "dark"
 									? chartPalette
@@ -1010,7 +1021,7 @@
 		return panel;
 	}
 
-	function drawDonut(surface, container, items, onSelect, { formatLabel, palette }) {
+	function drawDonut(surface, container, items, onSelect, { formatLabel, palette, colorIndex }) {
 		let plot = container.querySelector(".dinext-scope-donut-plot");
 		if (!plot) {
 			plot = node("div", "dinext-scope-donut-plot");
@@ -1025,6 +1036,7 @@
 			name: item.label || formatLabel(item.name) || __("Not specified"),
 			value: item.count,
 		}));
+		const indexes = items.map((item) => colorIndex(item.name));
 		count.dataset.total = String(data.reduce((sum, item) => sum + item.value, 0));
 		count.textContent = count.dataset.total;
 		surface.registerChart(
@@ -1049,6 +1061,12 @@
 						type: "pie",
 						radius: ["59%", "82%"],
 						label: { show: false },
+						itemStyle: {
+							color: ({ dataIndex }) => {
+								const colors = palette();
+								return colors[indexes[dataIndex] % colors.length];
+							},
+						},
 						data,
 					},
 				],
@@ -1434,23 +1452,24 @@
 		};
 	}
 
-	function resultTreemapOption(chart, group, filename) {
+	function resultTreemapOption(chart, group, filename, colorIndex) {
 		const colors = chartColors();
 		const background = getComputedStyle(chart).getPropertyValue("--card-bg").trim();
+		const palette = [
+			"#255ca8",
+			"#167262",
+			"#794dab",
+			"#9c4a28",
+			"#806212",
+			"#4f7149",
+			"#a24560",
+			"#525f93",
+		];
 		return {
 			backgroundColor: "transparent",
 			animation: false,
 			aria: { enabled: true },
-			color: [
-				"#255ca8",
-				"#167262",
-				"#794dab",
-				"#9c4a28",
-				"#806212",
-				"#4f7149",
-				"#a24560",
-				"#525f93",
-			],
+			color: palette,
 			tooltip: { trigger: "item", renderMode: "richText", confine: true },
 			toolbox: resultChartToolbox(chart, filename, colors),
 			series: [
@@ -1477,10 +1496,14 @@
 						id: value,
 						name: label || __("Unassigned"),
 						value: count,
-						...(value === group.selected && {
-							itemStyle: { borderColor: colors.text, borderWidth: 3 },
-							label: { fontWeight: "bold" },
-						}),
+						itemStyle: {
+							color: palette[colorIndex(value) % palette.length],
+							...(value === group.selected && {
+								borderColor: colors.text,
+								borderWidth: 3,
+							}),
+						},
+						...(value === group.selected && { label: { fontWeight: "bold" } }),
 					})),
 				},
 			],
@@ -1564,6 +1587,7 @@
 
 	function resultDynamics(surface, project, getQuery, onSelectResponsible) {
 		const element = node("div", "dinext-scope-dynamics");
+		const responsibleColorIndex = chartValueColorIndex();
 		element.hidden = true;
 		element.setAttribute("role", "region");
 		element.setAttribute("aria-label", __("Result dynamics"));
@@ -1641,7 +1665,7 @@
 				surface.registerChart(
 					chart,
 					group.items.length
-						? () => resultTreemapOption(chart, group, filename)
+						? () => resultTreemapOption(chart, group, filename, responsibleColorIndex)
 						: emptyChart,
 					(instance) => {
 						instance.on("click", "series.treemap", ({ data }) => {
