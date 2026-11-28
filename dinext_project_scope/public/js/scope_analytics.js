@@ -924,6 +924,7 @@
 		};
 		let control;
 		let selection = "";
+		let displayedCounts = [];
 		if (!horizontal) {
 			const filter = node("div", "dinext-scope-result-filter");
 			card.append(filter);
@@ -989,13 +990,20 @@
 					panel.clear();
 					drawTimeline(surface, chart, counts, onSelect);
 				} else {
-					drawDonut(surface, chart, counts, onSelect, {
-						formatLabel: display,
-						palette: () =>
-							document.documentElement.dataset.theme === "dark"
-								? chartPalette
-								: resultLightPalette,
-					});
+					displayedCounts = counts;
+					drawDonut(
+						surface,
+						chart,
+						counts,
+						(index) => onSelect(displayedCounts[index]),
+						{
+							formatLabel: display,
+							palette: () =>
+								document.documentElement.dataset.theme === "dark"
+									? chartPalette
+									: resultLightPalette,
+						}
+					);
 				}
 			},
 		};
@@ -1014,7 +1022,6 @@
 		}
 		const [chart, count] = plot.children;
 		const data = items.map((item) => ({
-			id: item.name,
 			name: item.label || formatLabel(item.name) || __("Not specified"),
 			value: item.count,
 		}));
@@ -1055,7 +1062,7 @@
 				});
 				instance.on("mouseout", "series.pie", showTotal);
 				instance.on("globalout", showTotal);
-				instance.on("click", "series.pie", ({ data }) => onSelect({ name: data.id }));
+				instance.on("click", "series.pie", ({ dataIndex }) => onSelect(dataIndex));
 			}
 		);
 	}

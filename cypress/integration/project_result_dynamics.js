@@ -292,7 +292,7 @@ describe("Project result dynamics", () => {
 				});
 			});
 		const clickCategory = () =>
-			clickChartPoint(exact("Deliverables by category"), (instance) => {
+			clickChartPoint("Deliverables by category", (instance) => {
 				const index = instance
 					.getOption()
 					.series[0].data.findIndex(({ name }) => name === fixture.title);
