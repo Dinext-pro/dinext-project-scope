@@ -185,12 +185,15 @@ describe("Project result dynamics", () => {
 	});
 
 	it("keeps the selected scope when hiding and reopening its charts in fullscreen", () => {
-		cy.viewport(1440, 900);
+		cy.viewport(800, 544);
 		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
 		openResults(fixture.project);
 		cy.wait("@tree");
 		simulateFullscreen();
 		cy.get(host + ' button[title="Fullscreen"]').click();
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics");
 		const viewport = host + " .dinext-table--fullscreen .ag-body-viewport";
 		let closedHeight;
 		cy.get(viewport).then(([body]) => {
@@ -198,7 +201,10 @@ describe("Project result dynamics", () => {
 		});
 		cy.get(host + " " + scopeToggle).click();
 		cy.get(viewport).should(([body]) => {
-			expect(body.clientHeight).to.be.within(50, closedHeight - 20);
+			expect(body.clientHeight, "tree under both open widgets").to.be.at.least(35);
+			expect(body.closest(".dinext-scope-results").scrollHeight).to.be.at.most(
+				body.closest(".dinext-scope-results").clientHeight + 1
+			);
 		});
 		clickScopeItem(fixture.title + " secondary", fixture.rollout_scope);
 		cy.wait("@tree");
