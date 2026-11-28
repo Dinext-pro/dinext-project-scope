@@ -336,32 +336,26 @@ describe("Project result dynamics", () => {
 				"Contact:" + fixture.contact
 			);
 		});
-		clickScopeItem(fixture.title, fixture.scope);
-		waitForCharts();
-		clickTreemapTile("Contact:" + fixture.contact);
-		waitForCharts();
+		assertChartsReused();
+		clickScopeItem(secondary, fixture.training_scope);
+		cy.wait("@tree").its("response.body.message.rows").should("be.empty");
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 0);
 		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 0]]);
 		assertSecondary(1);
 		assertChartsReused();
-
-		clickScopeItem(secondary, fixture.rollout_scope);
-		waitForCharts();
-		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select(
-			fixture.title
-		);
-		waitForCharts();
-		assertSecondary(0);
 		cy.get(host + " .dinext-scope-donut-count").should(($counts) =>
 			expect([...$counts].map((element) => element.textContent)).to.deep.eq(["0", "0", "0"])
 		);
 		barChart(exact(secondary)).should(([element]) => {
-			const selected = currentChart(element).getOption().series[0].data[0];
+			const selected = currentChart(element)
+				.getOption()
+				.series[0].data.find(({ id }) => id === fixture.training_scope);
+			expect(selected.value).to.eq(0);
 			expect(selected.itemStyle.borderWidth).to.be.greaterThan(0);
 		});
-		assertChartsReused();
-		clickScopeItem(secondary, fixture.rollout_scope);
+		clickScopeItem(secondary, fixture.training_scope);
 		cy.wait("@tree").then(({ request }) => {
-			expect(JSON.parse(request.query.filters)).not.to.have.property("scope_items");
+			expect(JSON.parse(request.query.filters).scope_items).to.deep.eq([fixture.scope]);
 		});
 		cy.wait("@dynamics");
 
@@ -388,6 +382,7 @@ describe("Project result dynamics", () => {
 			.next()
 			.should("contain.text", "RACI");
 
+		cy.get(host + " " + scopeToggle).click();
 		cy.get(host + " " + toggle).click();
 		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 2);
 		cy.get(host + " " + toggle).should("have.attr", "aria-pressed", "true");
@@ -417,6 +412,11 @@ describe("Project result dynamics", () => {
 				]);
 			}
 		});
+		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 0]]);
+		assertScopeBars(fixture.title + " secondary", [
+			[fixture.title + " rollout locations", 1],
+			[fixture.title + " training locations", 0],
+		]);
 		withChart("responsible", (_instance, option) => {
 			const tile = option.series[0].data.find(({ id }) => id === member);
 			expect(tile.itemStyle.borderWidth).to.be.greaterThan(
@@ -427,6 +427,7 @@ describe("Project result dynamics", () => {
 		clickTreemapTile(member);
 		cy.wait("@dynamics").its("response.body.message.responsible.selected").should("eq", "");
 		cy.wait("@tree").its("response.body.message.counts.category").should("have.length", 2);
+		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 2]]);
 		clickTreemapTile(member);
 		cy.wait("@dynamics")
 			.its("response.body.message.responsible.selected")

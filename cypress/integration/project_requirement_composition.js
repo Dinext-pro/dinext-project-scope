@@ -349,8 +349,11 @@ describe("Requirement specification composition", () => {
 			expect(filtered.paths[0]).to.include(fixture.nested);
 		});
 		cy.get("@workingRequirementRow").then((id) => {
-			projectGrid().should((api) => {
-				const paths = api.getRowNode(id)?.data?.paths;
+			cy.get(projectTree + " .ag-root-wrapper[grid-id]").should(([grid]) => {
+				const api = grid.ownerDocument.defaultView.agGrid.getGridApi(
+					grid.getAttribute("grid-id")
+				);
+				const paths = api?.getRowNode(id)?.data?.paths;
 				expect(paths, "updated paths for the selected specification").to.have.length(1);
 				expect(paths[0]).to.include(fixture.nested);
 			});
