@@ -127,6 +127,12 @@ describe("Project result dynamics", () => {
 			.should("have.attr", "title", "Result dynamics");
 		cy.get(host + " " + scopeToggle).click();
 		cy.get(host + " " + scopeToggle).should("have.attr", "aria-pressed", "true");
+		cy.get(host + " " + scopeToggle + " svg use").should(([icon]) => {
+			expect(icon.getAttribute("href") || icon.getAttribute("xlink:href")).to.eq(
+				"#icon-group-by"
+			);
+			expect(icon.getBBox().width).to.be.greaterThan(0);
+		});
 		cy.get(scopeWidget)
 			.should("be.visible")
 			.prev()

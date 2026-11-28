@@ -1923,7 +1923,7 @@
 				id: "scope-result-scope-filters",
 				type: "button",
 				title: __("Filter results by scope"),
-				iconSvg: frappe.utils.icon("filter", "sm"),
+				iconSvg: frappe.utils.icon("group-by", "sm"),
 				active: () => !scopeFilters.element.hidden,
 				disabled: () => !scopeFilters.available,
 				onClick({ table }) {
