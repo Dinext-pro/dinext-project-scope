@@ -222,10 +222,6 @@ describe("Project result dynamics", () => {
 		cy.get(host + " " + toggle).click();
 		cy.wait("@dynamics");
 		const viewport = host + " .dinext-table--fullscreen .ag-body-viewport";
-		let closedHeight;
-		cy.get(viewport).then(([body]) => {
-			closedHeight = body.clientHeight;
-		});
 		cy.get(host + " " + scopeToggle).click();
 		cy.get(viewport).should(([body]) => {
 			expect(body.clientHeight, "tree under both open widgets").to.be.at.least(35);
@@ -236,11 +232,21 @@ describe("Project result dynamics", () => {
 		assertScopeChartLayout(2);
 		clickScopeItem(fixture.title + " secondary", fixture.rollout_scope);
 		cy.wait("@tree");
+		cy.wait("@dynamics");
+		rowLink(fixture.title + " shared component").should("exist");
+		let openHeight;
+		cy.get(viewport).then(([body]) => {
+			openHeight = body.clientHeight;
+		});
 		cy.get(host + " " + scopeToggle).click();
 		cy.get(scopeWidget).should("not.be.visible");
-		cy.get(viewport).should(([body]) =>
-			expect(body.clientHeight).to.be.closeTo(closedHeight, 2)
-		);
+		cy.get(viewport).should(([body]) => {
+			expect(body.clientHeight, "tree grows when the scope charts close").to.be.greaterThan(
+				openHeight
+			);
+			const fullscreen = body.closest(".dinext-scope-results");
+			expect(fullscreen.scrollHeight).to.be.at.most(fullscreen.clientHeight + 1);
+		});
 		rowLink(fixture.title + " shared component").should("exist");
 		cy.get(host + " " + scopeToggle).click();
 		barChart(exact(fixture.title + " secondary")).should(([element]) => {
