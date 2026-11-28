@@ -1435,7 +1435,7 @@
 				min: 0,
 				max: 100,
 				interval: 25,
-				axisLabel: { color: colors.muted, formatter: "{value}%" },
+				axisLabel: { color: colors.muted, formatter: "{value}%", hideOverlap: true },
 				splitLine: { lineStyle: { color: colors.border } },
 			},
 			series: lines.map(([key, name, type, step]) => ({
