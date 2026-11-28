@@ -969,7 +969,7 @@
 				panel.clear();
 				const onSelect = ({ name }) => panel.toggle(name);
 				if (horizontal) {
-					drawHorizontalBars(surface, chart, options, {
+					drawBars(surface, chart, options, {
 						formatLabel: display,
 						onSelect,
 						isHighlighted: (name) => !selected || selected === optionValue(name),
@@ -1075,11 +1075,11 @@
 		);
 	}
 
-	function drawHorizontalBars(
+	function drawBars(
 		surface,
 		container,
 		items,
-		{ formatLabel, onSelect, isHighlighted, maxRows, selectedName }
+		{ formatLabel, onSelect, isHighlighted, vertical = false, colorIndex = 0, selectedName }
 	) {
 		if (!items.length) {
 			container.append(node("div", "dinext-scope-empty", __("No data")));
@@ -1088,59 +1088,54 @@
 		const ordered = [...items].sort(
 			(a, b) => b.count - a.count || formatLabel(a.name).localeCompare(formatLabel(b.name))
 		);
-		const chart = node("div", "dinext-scope-chart dinext-scope-chart--horizontal");
-		const visibleRows = Math.min(maxRows ?? ordered.length, ordered.length);
-		chart.style.setProperty("--scope-bar-rows", visibleRows);
+		const orientation = vertical ? "vertical" : "horizontal";
+		const chart = node("div", "dinext-scope-chart dinext-scope-chart--" + orientation);
+		if (!vertical) chart.style.setProperty("--scope-bar-rows", ordered.length);
 		container.append(chart);
 		surface.registerChart(
 			chart,
 			() => {
 				const { text } = chartColors();
-				const palette =
-					document.documentElement.dataset.theme === "dark"
-						? chartPalette
-						: resultLightPalette;
-				const browse = visibleRows < ordered.length;
-				const startValue = Math.max(
-					0,
-					ordered.findIndex(({ name }) => name === selectedName) - visibleRows + 1
-				);
-				const zoomRange = {
-					yAxisIndex: 0,
-					startValue,
-					endValue: startValue + visibleRows - 1,
-					zoomLock: true,
+				const dark = document.documentElement.dataset.theme === "dark";
+				const palette = dark ? chartPalette : resultLightPalette;
+				const color =
+					palette[colorIndex] ||
+					"hsl(" +
+						Math.round((137.508 * colorIndex) % 360) +
+						", 64%, " +
+						(dark ? 64 : 44) +
+						"%)";
+				const categoryAxis = {
+					type: "category",
+					inverse: !vertical,
+					data: ordered.map(({ name }) => name),
+					axisLine: { show: false },
+					axisTick: { show: false },
+					axisLabel: {
+						color: text,
+						formatter: formatLabel,
+						interval: 0,
+						margin: vertical ? 4 : 12,
+						width: vertical ? 42 : 136,
+						overflow: "truncate",
+						...(vertical && { hideOverlap: true, fontSize: 10 }),
+					},
+				};
+				const valueAxis = {
+					type: "value",
+					min: 0,
+					max: vertical ? ({ max }) => Math.max(1, max) : "dataMax",
+					show: false,
 				};
 				return {
 					backgroundColor: "transparent",
-					color: [palette[0]],
+					color: [color],
 					animation: false,
 					aria: { enabled: true },
-					grid: {
-						left: maxRows ? "56%" : 156,
-						right: browse ? 51 : 38,
-						top: 4,
-						bottom: 4,
-					},
-					dataZoom: browse
-						? [
-								{
-									...zoomRange,
-									type: "inside",
-									zoomOnMouseWheel: false,
-									moveOnMouseWheel: true,
-								},
-								{
-									...zoomRange,
-									type: "slider",
-									width: 7,
-									right: 0,
-									showDetail: false,
-									showDataShadow: false,
-								},
-						  ]
-						: [],
-					tooltip: maxRows
+					grid: vertical
+						? { left: 6, right: 6, top: 16, bottom: 18 }
+						: { left: 156, right: 38, top: 4, bottom: 4 },
+					tooltip: vertical
 						? {
 								trigger: "item",
 								renderMode: "html",
@@ -1155,45 +1150,31 @@
 									frappe.utils.escape_html(name) + " · " + value,
 						  }
 						: { trigger: "item", renderMode: "richText" },
-					xAxis: {
-						type: "value",
-						min: 0,
-						max: ({ max }) => Math.max(1, max),
-						show: false,
-					},
-					yAxis: {
-						type: "category",
-						inverse: true,
-						data: ordered.map(({ name }) => name),
-						axisLine: { show: false },
-						axisTick: { show: false },
-						axisLabel: {
-							color: text,
-							formatter: formatLabel,
-							interval: 0,
-							margin: 12,
-							width: maxRows ? 96 : 136,
-							overflow: "truncate",
-						},
-					},
+					xAxis: vertical ? categoryAxis : valueAxis,
+					yAxis: vertical ? valueAxis : categoryAxis,
 					series: [
 						{
 							type: "bar",
-							barMaxWidth: 16,
-							barMinHeight: 4,
-							itemStyle: { borderRadius: [0, 3, 3, 0] },
+							barMaxWidth: vertical ? 26 : 16,
+							barMinHeight: vertical ? 3 : 0,
+							itemStyle: { borderRadius: vertical ? [3, 3, 0, 0] : [0, 3, 3, 0] },
 							label: {
 								show: true,
-								position: "right",
+								position: vertical ? "top" : "right",
 								formatter: "{c}",
 								color: text,
+								...(vertical && { fontSize: 11, distance: 2 }),
 							},
+							...(vertical && { labelLayout: { hideOverlap: true } }),
 							data: ordered.map(({ name, count }) => ({
 								name: formatLabel(name),
 								value: count,
 								itemStyle: {
 									opacity: isHighlighted(name) ? 1 : 0.32,
-									color: name === selectedName ? palette[1] : palette[0],
+									...(name === selectedName && {
+										borderColor: text,
+										borderWidth: 1.5,
+									}),
 								},
 							})),
 						},
@@ -1523,24 +1504,29 @@
 			const key = JSON.stringify([groups, [...selected]]);
 			if (rendered === key) return;
 			rendered = key;
-			const scrollLeft = element.scrollLeft;
 			for (const chart of element.querySelectorAll(".dinext-scope-chart")) {
 				surface.unregisterChart(chart);
 			}
-			element.replaceChildren();
 			const typeLabel = (name) => __(name, null, "Project Scope Type");
+			const typeIds = groups.map(({ name }) => name).sort();
 			const ordered = [...groups].sort((a, b) =>
 				typeLabel(a.name).localeCompare(typeLabel(b.name))
 			);
-			for (const { name, items } of ordered) {
+			const cards = ordered.map(({ name, items }) => {
 				const card = node("section", "dinext-scope-chart-card");
-				card.append(node("h4", "dinext-scope-heading", typeLabel(name)));
-				element.append(card);
+				const heading = node("h4", "dinext-scope-heading", typeLabel(name));
+				heading.title = heading.textContent;
+				card.append(heading);
+				return { card, name, items };
+			});
+			element.replaceChildren(...cards.map(({ card }) => card));
+			for (const { card, name, items } of cards) {
 				const labels = new Map(items.map((item) => [item.name, item.label]));
-				drawHorizontalBars(surface, card, items, {
+				drawBars(surface, card, items, {
+					vertical: true,
+					colorIndex: typeIds.indexOf(name),
 					formatLabel: (value) => labels.get(value),
 					selectedName: selected.get(name),
-					maxRows: 4,
 					isHighlighted: (value) => !selected.has(name) || selected.get(name) === value,
 					onSelect(item) {
 						if (selected.get(name) === item.name) selected.delete(name);
@@ -1549,7 +1535,6 @@
 					},
 				});
 			}
-			element.scrollLeft = scrollLeft;
 		}
 
 		return {

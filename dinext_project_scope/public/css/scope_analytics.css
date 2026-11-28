@@ -92,7 +92,7 @@
 		--scope-result-panel-gap: 0.4rem;
 		--scope-result-donut-height: min(5rem, 12dvh);
 		--scope-result-dynamics-height: min(9rem, 21dvh);
-		--scope-result-bar-height: 16px;
+		--scope-result-scope-chart-height: 3.5rem;
 		padding: 0.5rem;
 	}
 }
@@ -187,10 +187,9 @@
 .dinext-scope-result-scope-filters {
 	display: grid;
 	grid-auto-flow: column;
-	grid-auto-columns: minmax(min(100%, 13.5rem), 1fr);
-	gap: 0.5rem;
+	grid-auto-columns: minmax(0, 1fr);
+	gap: clamp(0.25rem, 1vw, 0.5rem);
 	margin-block-end: var(--scope-result-panel-gap, 0.75rem);
-	overflow-x: auto;
 	flex: 0 0 auto;
 }
 
@@ -202,8 +201,14 @@
 	padding: var(--scope-result-panel-padding, 0.5rem);
 }
 
-.dinext-scope-result-scope-filters .dinext-scope-chart {
-	height: calc(8px + var(--scope-bar-rows) * var(--scope-result-bar-height, 22px));
+.dinext-scope-result-scope-filters .dinext-scope-heading {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dinext-scope-result-scope-filters .dinext-scope-chart--vertical {
+	height: var(--scope-result-scope-chart-height, 5.25rem);
 }
 
 .dinext-scope-dynamics {

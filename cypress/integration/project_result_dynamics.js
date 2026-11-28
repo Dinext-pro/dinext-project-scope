@@ -58,9 +58,9 @@ function clickTreemapTile(value) {
 function clickScopeItem(type, value) {
 	clickChartPoint(exact(type), (instance) => {
 		const option = instance.getOption();
-		const index = option.yAxis[0].data.indexOf(value);
+		const index = option.xAxis[0].data.indexOf(value);
 		const count = option.series[0].data[index].value;
-		return instance.convertToPixel({ seriesIndex: 0 }, [count / 2, value]);
+		return instance.convertToPixel({ seriesIndex: 0 }, [value, count / 2]);
 	});
 }
 
@@ -69,8 +69,26 @@ function assertScopeBars(type, expected) {
 		const chart = element.ownerDocument.defaultView.echarts.getInstanceByDom(element);
 		const option = chart.getOption();
 		expect(option.series[0].type).to.eq("bar");
-		expect(option.yAxis[0].type).to.eq("category");
+		expect(option.xAxis[0].type).to.eq("category");
+		expect(option.yAxis[0].type).to.eq("value");
+		expect(option.series[0].label.position).to.eq("top");
 		expect(option.series[0].data.map(({ name, value }) => [name, value])).to.deep.eq(expected);
+	});
+}
+
+function assertScopeChartLayout(count) {
+	cy.get(scopeWidget).should(([widget]) => {
+		const charts = [...widget.querySelectorAll(".dinext-scope-chart")];
+		expect(charts).to.have.length(count);
+		expect(widget.scrollWidth, "all type charts fit without scrolling").to.be.at.most(
+			widget.clientWidth + 1
+		);
+		const colors = charts.map((chart) => {
+			const instance = chart.ownerDocument.defaultView.echarts.getInstanceByDom(chart);
+			expect(instance, "visible type chart").to.exist;
+			return instance.getOption().color[0];
+		});
+		expect(new Set(colors).size, "a distinct color for each type").to.eq(count);
 	});
 }
 
@@ -116,6 +134,7 @@ describe("Project result dynamics", () => {
 		cy.get(scopeWidget).next().should("have.class", "dinext-scope-dynamics");
 		cy.get(scopeWidget).find("select").should("not.exist");
 		cy.get(scopeWidget).find(".dinext-scope-chart-card").should("have.length", 2);
+		assertScopeChartLayout(2);
 		assertScopeBars(fixture.title, [[fixture.title + " warehouse operations", 2]]);
 		assertScopeBars(fixture.title + " secondary", [
 			[fixture.title + " rollout locations", 2],
@@ -206,6 +225,7 @@ describe("Project result dynamics", () => {
 				body.closest(".dinext-scope-results").clientHeight + 1
 			);
 		});
+		assertScopeChartLayout(2);
 		clickScopeItem(fixture.title + " secondary", fixture.rollout_scope);
 		cy.wait("@tree");
 		cy.get(host + " " + scopeToggle).click();
@@ -221,6 +241,7 @@ describe("Project result dynamics", () => {
 				.getOption();
 			const [selected, unselected] = option.series[0].data;
 			expect(selected.itemStyle.opacity).to.be.greaterThan(unselected.itemStyle.opacity);
+			expect(selected.itemStyle.borderWidth).to.be.greaterThan(0);
 		});
 		cy.get(host + ' button[title="Exit fullscreen"]').should("be.visible");
 	});
