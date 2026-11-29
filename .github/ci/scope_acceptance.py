@@ -59,7 +59,7 @@ REVISIONS = {
 	"erpnext": ("dinext_erp", "548e80297397ba5d3ca4fb111a923fe784a37f4e"),
 	"doctype_permission": ("doctype_permission", "43a18b9611d9a1fdf69a3c8d25bf953f468a146a"),
 	"frappe_comment_xt": ("frappe_comment_xt", "9b2e6b44a291f1cbdcf0808ffa34f250dbd0dfc6"),
-	"dinext_common": ("dinext-common", "824f2f6e6526681a378f9e812be85411c19d0b8d"),
+	"dinext_common": ("dinext-common", "52d7a5287508d1bb940d790ce70ea8a55a27b297"),
 	"dinext_projects": ("dinext-projects", "d84952f158d074f6908c7f01c89a10c413436edf"),
 	"dinext_goals": ("dinext-goals", "aa99d47783f80ad5e64e71008b913a8cc2af5724"),
 }
