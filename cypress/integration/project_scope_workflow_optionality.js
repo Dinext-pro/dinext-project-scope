@@ -21,18 +21,34 @@ function openForm(doctype, name, state) {
 	formState(name, state);
 }
 
+function requirementApprovalRendered(state) {
+	cy.contains(
+		".page-container:visible .requirement-form-status",
+		`Content approval · ${state}`,
+		{
+			timeout: workflowTimeout,
+		}
+	).should("be.visible");
+}
+
+function openRequirement(name, state, approvalStatus = state) {
+	openForm(requirement, name, state);
+	requirementApprovalRendered(approvalStatus);
+}
+
 function menuAction(label) {
 	const menu = `${actions} .dropdown-menu`;
 	cy.contains(`${menu} a`, label).should("exist");
 	cy.window().then({ timeout: workflowTimeout }, (win) => win.frappe.after_ajax());
+	cy.scrollTo("top", { ensureScrollable: false });
 	cy.contains(`${menu} a`, label)
 		.closest(".actions-btn-group")
 		.children("button:visible")
-		.click();
+		.click({ scrollBehavior: false });
 	return cy.contains(`${menu}:visible a`, label);
 }
 
-function applyWorkflow(name, action, state, comment) {
+function applyRequirementWorkflow(name, action, state, { comment, approvalStatus = state } = {}) {
 	menuAction(action).click();
 	if (comment) {
 		cy.get(".modal:visible").within(() => {
@@ -45,10 +61,26 @@ function applyWorkflow(name, action, state, comment) {
 		.should("eq", 200);
 	formState(name, state, { timeout: workflowTimeout });
 	cy.get("#freeze", { timeout: workflowTimeout }).should("not.exist");
+	requirementApprovalRendered(approvalStatus);
 }
 
 function diagramState(state) {
 	return cy.get(`${diagram} .dinext-diagram-node[data-state="${state}"]`);
+}
+
+function closeDiagram() {
+	cy.get(diagram)
+		.should(([modal]) => {
+			const activeDialog = modal.ownerDocument.defaultView.cur_dialog;
+			expect(activeDialog?.$wrapper?.[0], "shown Workflow diagram").to.equal(modal);
+			const animations = modal.getAnimations({ subtree: true });
+			expect(animations.some((animation) => animation.playState === "running")).to.equal(
+				false
+			);
+		})
+		.find(".btn-modal-close")
+		.click({ scrollBehavior: false });
+	cy.get(diagram).should("not.exist");
 }
 
 describe("Project Scope workflow optionality", () => {
@@ -80,12 +112,14 @@ describe("Project Scope workflow optionality", () => {
 
 	function rejectRequirement(name) {
 		signIn("author");
-		openForm(requirement, name, "Draft");
-		applyWorkflow(name, "Submit for Review", "In Review");
+		openRequirement(name, "Draft");
+		applyRequirementWorkflow(name, "Submit for Review", "In Review");
 
 		signIn("reviewer");
-		openForm(requirement, name, "In Review");
-		applyWorkflow(name, "Reject", "Rejected", "Clarify the acceptance criteria.");
+		openRequirement(name, "In Review");
+		applyRequirementWorkflow(name, "Reject", "Rejected", {
+			comment: "Clarify the acceptance criteria.",
+		});
 	}
 
 	it("shows mandatory work and hides the unreached cancellation on an unstarted deliverable", () => {
@@ -100,24 +134,24 @@ describe("Project Scope workflow optionality", () => {
 	it("shows an optional rejection when it is current and after returning to draft", () => {
 		const name = fixture.requirements.diagram;
 		signIn("reviewer");
-		openForm(requirement, name, "Draft");
+		openRequirement(name, "Draft");
 		cy.get(`${pending} .dinext-workflow-help`).click();
 		diagramState("Draft").should("be.visible").and("have.attr", "data-current", "true");
 		diagramState("Rejected").should("not.exist");
-		cy.get(`${diagram} .btn-modal-close`).click();
+		closeDiagram();
 
 		rejectRequirement(name);
 		signIn("author");
-		openForm(requirement, name, "Rejected");
+		openRequirement(name, "Rejected");
 		cy.contains(`${actions} .dropdown-menu a`, "Return to Draft").should("exist");
 		menuAction("Help").click();
 		diagramState("Rejected").should("be.visible").and("have.attr", "data-current", "true");
-		cy.get(`${diagram} .btn-modal-close`).click();
+		closeDiagram();
 
-		applyWorkflow(name, "Return to Draft", "Draft");
+		applyRequirementWorkflow(name, "Return to Draft", "Draft", { approvalStatus: "Rejected" });
 
 		signIn("reviewer");
-		openForm(requirement, name, "Draft");
+		openRequirement(name, "Draft", "Rejected");
 		cy.get(`${pending} .dinext-workflow-help`).click();
 		diagramState("Draft").should("be.visible").and("have.attr", "data-current", "true");
 		diagramState("Rejected").should("be.visible").and("have.attr", "data-visited", "true");
@@ -126,7 +160,7 @@ describe("Project Scope workflow optionality", () => {
 	it("omits an open assignment with only an optional target from expected actions", () => {
 		const name = fixture.requirements.widget;
 		signIn("reviewer");
-		openForm(requirement, name, "Draft");
+		openRequirement(name, "Draft");
 		cy.get(pending).should("contain.text", `${fixture.label} author`);
 
 		rejectRequirement(name);
@@ -142,7 +176,7 @@ describe("Project Scope workflow optionality", () => {
 		cy.get(pending).should("not.exist");
 
 		signIn("author");
-		openForm(requirement, name, "Rejected");
+		openRequirement(name, "Rejected");
 		menuAction("Return to Draft").should("be.visible");
 	});
 });
