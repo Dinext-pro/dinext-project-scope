@@ -5,7 +5,6 @@ from secrets import token_urlsafe
 import frappe
 from frappe.share import add as share
 from frappe.tests.ui_test_helpers import whitelist_for_tests
-from frappe.utils import add_days, today
 
 from dinext_project_scope.deliverable_structure import from_type
 from dinext_project_scope.tests.project_fixture import make_project, project_user_roles
@@ -20,6 +19,7 @@ def _identity(run_id):
 @whitelist_for_tests(methods=["POST"])
 def create_fixture(run_id: str) -> dict:
 	label, project_name = _identity(run_id)
+	finished_on = "2026-11-12"
 	password = f"Qa9!{token_urlsafe(18)}"
 	actors = {}
 	for role in ("author", "reviewer", "observer"):
@@ -119,7 +119,7 @@ def create_fixture(run_id: str) -> dict:
 			custom_planned_start_date="2026-11-01",
 			custom_planned_end_date=planned_end,
 			exp_end_date=expected_end,
-			completed_on=add_days(today(), -2) if status == "Completed" else None,
+			completed_on=finished_on if status == "Completed" else None,
 		).insert().name
 
 	def result(kind, title, linked, assignments=(), target=project):
@@ -206,7 +206,7 @@ def create_fixture(run_id: str) -> dict:
 		parent=parent,
 		acceptance=acceptance,
 		requirement=requirement.name,
-		finished_on=add_days(today(), -2),
+		finished_on=finished_on,
 		constraint_template=constraint_template,
 		impact=impact.name,
 	)
