@@ -8,6 +8,19 @@ from dinext_project_scope.setup.workflows import default_routes, ensure_default_
 
 
 class TestScopeWorkflowSetup(FrappeTestCase):
+	def test_default_scope_routes_mark_only_configured_states_optional(self):
+		optional_states = {
+			doctype: {row["state"] for row in states if row.get("is_optional_state")}
+			for doctype, states, _ in default_routes()
+		}
+		self.assertEqual(optional_states, {
+			"Project Change Request": {"Draft", "Rejected", "Cancelled"},
+			"Project Deliverable": {"Cancelled"},
+			"Project Requirement": {"Draft", "Rejected"},
+			"Project Requirement Specification": {"Draft", "Rejected"},
+			"Project Requirement Specification Template": {"Draft", "Rejected"},
+		})
+
 	def test_install_rejects_goal_doctype_without_dinext_project_links(self):
 		with patch.object(frappe, "get_meta") as get_meta:
 			get_meta.return_value.has_field.side_effect = lambda field: field == "goal_name"

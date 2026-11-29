@@ -40,11 +40,12 @@ def transition(state, action, target, *, condition="", comment=False, reset=Fals
 	)
 
 
-def state(name, docstatus=0, update_status=False):
+def state(name, docstatus=0, update_status=False, *, optional=False):
 	return dict(
 		state=name,
 		doc_status=docstatus,
 		allow_edit=EDIT_ROLE,
+		is_optional_state=int(optional),
 		**(dict(update_field="status", update_value=name) if update_status else {}),
 	)
 
@@ -53,7 +54,10 @@ def approval_route(doctype):
 	approver = REQUIREMENT_APPROVER if doctype == REQUIREMENT else ACTORS["responsible"]
 	return (
 		doctype,
-		[state(name) for name in ("Draft", "In Review", "Approved", "Rejected")],
+		[
+			state(name, optional=name in {"Draft", "Rejected"})
+			for name in ("Draft", "In Review", "Approved", "Rejected")
+		],
 		[
 			transition("Draft", "Submit for Review", "In Review", condition=ACTORS["author"]),
 			transition("In Review", "Approve", "Approved", condition=approver),
@@ -75,7 +79,7 @@ def default_routes():
 	yield (
 		"Project Change Request",
 		[
-			state(name, status, True)
+			state(name, status, True, optional=name in {"Draft", "Rejected", "Cancelled"})
 			for name, status in (
 				("Draft", 0),
 				("In Review", 0),
@@ -99,7 +103,7 @@ def default_routes():
 	yield (
 		"Project Deliverable",
 		[
-			state(name, 0, True)
+			state(name, 0, True, optional=name == "Cancelled")
 			for name in (
 				"Not Started",
 				"In Progress",
