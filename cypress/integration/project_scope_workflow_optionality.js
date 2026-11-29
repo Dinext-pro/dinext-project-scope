@@ -22,8 +22,14 @@ function openForm(doctype, name, state) {
 }
 
 function menuAction(label) {
-	cy.get(`${actions} > button:visible`).click();
-	return cy.contains(`${actions} .dropdown-menu:visible a`, label);
+	const menu = `${actions} .dropdown-menu`;
+	cy.contains(`${menu} a`, label).should("exist");
+	cy.window().then({ timeout: workflowTimeout }, (win) => win.frappe.after_ajax());
+	cy.contains(`${menu} a`, label)
+		.closest(".actions-btn-group")
+		.children("button:visible")
+		.click();
+	return cy.contains(`${menu}:visible a`, label);
 }
 
 function applyWorkflow(name, action, state, comment) {
