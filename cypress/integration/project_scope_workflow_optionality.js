@@ -55,12 +55,16 @@ describe("Project Scope workflow optionality", () => {
 	}
 
 	before(() => {
-		administerFixture("create_fixture").its("body.message").then((data) => {
-			fixture = data;
-		});
+		administerFixture("create_fixture")
+			.its("body.message")
+			.then((data) => {
+				fixture = data;
+			});
 	});
 	beforeEach(() => {
-		cy.intercept("POST", "**/api/method/frappe.model.workflow.apply_workflow").as("scopeWorkflowAction");
+		cy.intercept("POST", "**/api/method/frappe.model.workflow.apply_workflow").as(
+			"scopeWorkflowAction"
+		);
 	});
 	after(() => administerFixture("remove_fixture"));
 
@@ -97,12 +101,13 @@ describe("Project Scope workflow optionality", () => {
 		cy.get(`${diagram} .btn-modal-close`).click();
 
 		rejectRequirement(name);
+		signIn("author");
+		openForm(requirement, name, "Rejected");
+		cy.contains(`${actions} .dropdown-menu a`, "Return to Draft").should("exist");
 		menuAction("Help").click();
 		diagramState("Rejected").should("be.visible").and("have.attr", "data-current", "true");
 		cy.get(`${diagram} .btn-modal-close`).click();
 
-		signIn("author");
-		openForm(requirement, name, "Rejected");
 		applyWorkflow(name, "Return to Draft", "Draft");
 
 		signIn("reviewer");
