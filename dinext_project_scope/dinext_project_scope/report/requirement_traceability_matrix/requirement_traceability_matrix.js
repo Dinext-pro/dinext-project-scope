@@ -67,6 +67,8 @@ frappe.query_reports["Requirement Traceability Matrix"] = {
 					fieldtype: "Dynamic Link",
 					options: typeField,
 					only_select: true,
+					// The project-scoped search already validates report filter choices.
+					ignore_link_validation: true,
 					get_options: () =>
 						frappe.query_report.get_filter_value(typeField) || defaultType,
 					get_query: () => ({

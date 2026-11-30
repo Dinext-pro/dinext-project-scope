@@ -602,6 +602,10 @@ describe("Project scope reports", () => {
 			expect(frappe.query_report.get_filter_value("author")).to.not.be.ok;
 			expect(frappe.query_report.get_filter_value("responsible")).to.eq(fixture.contact);
 		});
+		cy.get('.page-form:visible select[data-fieldname="responsible_type"]').select("User");
+		cy.window().should(({ frappe }) => {
+			expect(frappe.query_report.get_filter_value("responsible")).to.not.be.ok;
+		});
 	});
 
 	it("filters requirements without active deliverables and exports the same selection", () => {
