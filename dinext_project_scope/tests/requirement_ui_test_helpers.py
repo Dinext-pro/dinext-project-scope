@@ -137,6 +137,11 @@ def create_fixture(run_id: str) -> dict:
 		review_set = specification("review set", [(REQUIREMENT, working), (SPECIFICATION, nested)])
 		stale_nested = specification("stale nested", [(REQUIREMENT, stale_requirement)])
 		stale_set = specification("stale review", [(SPECIFICATION, stale_nested)])
+		comparison_requirement = requirement("comparison requirement")
+		comparison_removed = requirement("comparison removed")
+		comparison_added = requirement("comparison added")
+		comparison_nested = specification("comparison nested", [(REQUIREMENT, comparison_removed)])
+		comparison_spec = specification("comparison root", [(SPECIFICATION, comparison_nested)])
 		foreign_spec = specification("foreign", [(REQUIREMENT, foreign)], selected_project=other)
 	finally:
 		frappe.set_user("Administrator")
@@ -168,6 +173,10 @@ def create_fixture(run_id: str) -> dict:
 		"stale_nested": stale_nested,
 		"stale_requirement": stale_requirement,
 		"stale_addition": stale_addition,
+		"comparison_requirement": comparison_requirement,
+		"comparison_added": comparison_added,
+		"comparison_nested": comparison_nested,
+		"comparison_spec": comparison_spec,
 		"foreign": foreign,
 		"foreign_spec": foreign_spec,
 	}

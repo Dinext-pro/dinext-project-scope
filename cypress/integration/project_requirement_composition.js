@@ -691,6 +691,77 @@ describe("Requirement specification composition", () => {
 		approvalStatus("Approved");
 	});
 
+	it("shows the submitted requirement revision to the reviewer alongside the previous approval", () => {
+		const name = fixture.comparison_requirement;
+		cy.visit(requirementForm(name));
+		changeApprovalInPlace("Submit for Review", "In Review");
+		signIn("reviewer");
+		cy.visit(requirementForm(name));
+		changeApprovalInPlace("Approve", "Approved");
+
+		signIn("author");
+		cy.visit(requirementForm(name));
+		const updated = `${fixture.prefix} revised dispatch rule`;
+		cy.call("frappe.client.set_value", {
+			doctype: "Project Requirement",
+			name,
+			fieldname: "requirement_title",
+			value: updated,
+		});
+		cy.reload();
+		approvalStatus("Reapproval Required");
+		changeApprovalInPlace("Submit for Review", "In Review");
+		signIn("reviewer");
+		cy.visit(requirementForm(name));
+		cy.contains(".requirement-form-toolbar button", "What changed").click();
+		cy.get(modal).within(() => {
+			cy.contains("Round 1").should("be.visible");
+			cy.contains("Round 2").should("be.visible");
+			cy.get("[data-revision-side=before]").should(
+				"contain.text",
+				`${fixture.prefix} comparison requirement`
+			);
+			cy.get("[data-revision-side=after]").should("contain.text", updated);
+		});
+	});
+
+	it("shows where a nested specification gained and lost requirements", () => {
+		const form = ordinaryForm(fixture.comparison_spec);
+		cy.visit(form);
+		changeApprovalInPlace("Submit for Review", "In Review");
+		signIn("reviewer");
+		cy.visit(form);
+		changeApprovalInPlace("Approve", "Approved");
+
+		signIn("author");
+		cy.visit(ordinaryForm(fixture.comparison_nested));
+		compositionEditor().within(() => {
+			cy.contains(".requirement-form-editor-row", `${fixture.prefix} comparison removed`)
+				.contains("button", "Remove")
+				.click();
+			chooseLink("target", fixture.comparison_added);
+			cy.contains("button", "Add link").click();
+			cy.contains("button", "Save composition").click();
+		});
+		cy.get(`${compositionRows} a[href$="/${fixture.comparison_added}"]`).should("be.visible");
+		cy.visit(form);
+		approvalStatus("Reapproval Required");
+		cy.contains(".requirement-form-toolbar button", "What changed").click();
+		cy.get(modal).within(() => {
+			cy.get(".requirement-revision-change")
+				.should("have.length", 1)
+				.and("contain.text", `${fixture.prefix} comparison nested`);
+			cy.get("[data-revision-side=added]").should(
+				"contain.text",
+				`${fixture.prefix} comparison added`
+			);
+			cy.get("[data-revision-side=removed]").should(
+				"contain.text",
+				`${fixture.prefix} comparison removed`
+			);
+		});
+	});
+
 	it("rejects cyclic, mixed and cross-project composition links", () => {
 		const specification = "Project Requirement Specification";
 		const requirement = "Project Requirement";

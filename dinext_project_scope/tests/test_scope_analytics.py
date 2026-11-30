@@ -599,6 +599,62 @@ class TestScopeAnalytics(TestCase):
 		self.assertTrue(unlinked["approval_stale"])
 
 	@patch.object(reports, "_", lambda string, **_: string)
+	@patch.object(export, "_", lambda string, **_: string)
+	def test_coverage_reports_active_results_and_preserves_ancestors_in_excel(self):
+		requirements = {
+			"group": {"title": "Requirement group", "is_group": 1, "status": "Approved"},
+			"unlinked": {"title": "Unlinked requirement", "parent": "group", "status": "New"},
+			"cancelled_work": {"title": "Only cancelled work", "parent": "group", "status": "Approved"},
+			"archived": {"title": "Cancelled requirement", "status": "Cancelled"},
+			"ready": {"title": "Ready for completion", "status": "In Progress"},
+			"open": {"title": "Completed too soon", "status": "Done"},
+			"recheck": {"title": "Acceptance reopened", "status": "Done"},
+			"accepted": {"title": "Accepted requirement", "status": "Done"},
+		}
+		deliverables = {
+			"cancelled": {"title": "Cancelled work", "status": "Cancelled"},
+			"completed": {"title": "Accepted work", "status": "Completed"},
+			"acceptance": {"title": "Awaiting acceptance", "status": "Acceptance", "progress": 100},
+			"recheck": {"title": "Needs review", "status": "Completed", "requires_recheck": 1},
+		}
+		links = {
+			"cancelled_work": {"cancelled"},
+			"ready": {"completed", "cancelled"},
+			"open": {"completed", "acceptance"},
+			"recheck": {"recheck"},
+			"accepted": {"completed"},
+		}
+		cases = {
+			"without_active_results": {"unlinked", "cancelled_work"},
+			"results_completed": {"ready"},
+			"open_results": {"open", "recheck"},
+		}
+		with (
+			patch.object(data, "project_ids", return_value=["p1"]),
+			patch.object(data, "get_deliverables", return_value=deliverables),
+			patch.object(data, "load_structure", return_value={}),
+			patch.object(reports, "scope_requirement_rows", return_value=requirements),
+			patch.object(reports, "requirement_results", return_value=links),
+			patch.object(reports, "getdate", return_value=date(2026, 12, 1)),
+		):
+			for coverage, expected in cases.items():
+				with self.subTest(coverage=coverage):
+					columns, rows = reports.traceability({"project": "p1", "coverage": coverage})
+					matches = {
+						row["document"] for row in rows
+						if row["document_type"] == data.REQUIREMENT and not row["context_only"]
+					}
+					self.assertEqual(matches, expected)
+					if coverage == "without_active_results":
+						self.assertTrue(next(row for row in rows if row["document"] == "group")["context_only"])
+						self.assertIn("cancelled", {row["document"] for row in rows})
+						book = load_workbook(BytesIO(export.make_workbook(reports.TRACEABILITY, columns, rows)))
+						self.addCleanup(book.close)
+						lines = list(book.active.values)
+						row = next(row for row in lines if row[0] == "Only cancelled work")
+						self.assertIn("Only cancelled deliverables are linked", row[2])
+
+	@patch.object(reports, "_", lambda string, **_: string)
 	def test_impact_filters_match_one_row_and_preserve_unfiltered_maximum(self):
 		requests = {"cr": {"name": "cr", "creation": datetime(2026, 11, 17, 23, 59, 59)}}
 		impacts = {

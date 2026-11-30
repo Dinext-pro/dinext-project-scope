@@ -40,34 +40,46 @@ frappe.query_reports["Requirement Traceability Matrix"] = {
 			options: "Requirement Kind",
 			only_select: true,
 		},
-		{
-			fieldname: "author",
-			label: __("Author"),
-			fieldtype: "Link",
-			options: "Contact",
-			only_select: true,
-			get_query: () => ({
-				query: "dinext_project_scope.analytics.reports.reference_query",
-				filters: {
-					project: frappe.query_report.get_filter_value("project"),
-					context: "requirement",
+		...[
+			["author", __("Author"), __("Author type"), "Contact"],
+			["responsible", __("Responsible"), __("Responsible type"), "User"],
+		].flatMap(([field, label, typeLabel, defaultType]) => {
+			const typeField = `${field}_type`;
+			return [
+				{
+					fieldname: typeField,
+					label: typeLabel,
+					fieldtype: "Select",
+					options: ["", "User", "Contact"].map((value) => ({
+						value,
+						label: value ? __(value) : typeLabel,
+					})),
+					on_change(report) {
+						const participant = report.get_filter(field);
+						participant.awesomplete?.close();
+						participant.set_input("");
+						if (!report._no_refresh) report.refresh(true);
+					},
 				},
-			}),
-		},
-		{
-			fieldname: "responsible",
-			label: __("Responsible"),
-			fieldtype: "Link",
-			options: "User",
-			only_select: true,
-			get_query: () => ({
-				query: "dinext_project_scope.analytics.reports.reference_query",
-				filters: {
-					project: frappe.query_report.get_filter_value("project"),
-					context: "requirement",
+				{
+					fieldname: field,
+					label,
+					fieldtype: "Dynamic Link",
+					options: typeField,
+					only_select: true,
+					get_options: () =>
+						frappe.query_report.get_filter_value(typeField) || defaultType,
+					get_query: () => ({
+						query: "dinext_project_scope.analytics.reports.reference_query",
+						filters: {
+							project: frappe.query_report.get_filter_value("project"),
+							context: "requirement",
+							participant_field: field,
+						},
+					}),
 				},
-			}),
-		},
+			];
+		}),
 		{
 			fieldname: "priority",
 			label: __("Priority"),
@@ -95,7 +107,28 @@ frappe.query_reports["Requirement Traceability Matrix"] = {
 				label: value ? __(value, null, "Project Requirement") : "",
 			})),
 		},
-		{ fieldname: "without_results", label: __("Without deliverables"), fieldtype: "Check" },
+		{
+			fieldname: "coverage",
+			label: __("Coverage check"),
+			fieldtype: "Select",
+			options: [
+				{ value: "", label: __("All requirements") },
+				{ value: "without_active_results", label: __("Without active deliverables") },
+				{
+					value: "results_completed",
+					label: __("Completed deliverables, open requirement"),
+				},
+				{
+					value: "open_results",
+					label: __("Done requirement, unfinished deliverables"),
+				},
+			],
+		},
+		{
+			fieldname: "without_results",
+			label: __("Without deliverables"),
+			fieldtype: "Check",
+		},
 		{ fieldname: "kind_missing", label: __("Without category"), fieldtype: "Check" },
 		{ fieldname: "status_missing", label: __("Without status"), fieldtype: "Check" },
 	],

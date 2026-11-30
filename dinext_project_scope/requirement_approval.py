@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from functools import cache
+from typing import TypedDict
 
 import frappe
 from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError
@@ -406,8 +410,10 @@ def requirement_states(documents: dict[str, Document]) -> dict[str, str]:
 
 
 def _visible_snapshot(row: Document, readable) -> dict:
-	snapshot = json.loads(row.snapshot)
-	doctype = row.reference_doctype
+	return _readable_snapshot(json.loads(row.snapshot), row.reference_doctype, readable)
+
+
+def _readable_snapshot(snapshot: dict, doctype: str, readable) -> dict:
 	requirements = {
 		name: entry
 		for name, entry in snapshot["requirements"].items()
@@ -523,6 +529,181 @@ def approval_history(doctype: str, name: str) -> dict:
 		else (_own_specification_state(doc, history[0]["status"]) if history else "Draft")
 	)
 	return {"status": status, "rounds": history}
+
+
+ReferenceKey = tuple[str, str]
+
+
+class RevisionReference(TypedDict):
+	doctype: str
+	name: str
+	title: str
+
+
+class RevisionStamp(TypedDict):
+	source: RevisionReference
+	round_number: int
+	decision: str
+	at: datetime
+
+
+class RevisionFieldChange(TypedDict):
+	field: str
+	before: str | list[RevisionReference]
+	after: str | list[RevisionReference]
+
+
+class RevisionChange(TypedDict):
+	document: RevisionReference
+	paths: list[list[RevisionReference]]
+	fields: list[RevisionFieldChange]
+	added: list[RevisionReference]
+	removed: list[RevisionReference]
+
+
+class ApprovalComparison(TypedDict):
+	previous: RevisionStamp | None
+	submitted: RevisionStamp | None
+	changes: list[RevisionChange]
+
+
+@dataclass
+class RevisionView:
+	contents: dict[ReferenceKey, dict]
+	paths: dict[ReferenceKey, list[tuple[ReferenceKey, ...]]]
+
+	def reference(self, key: ReferenceKey) -> RevisionReference:
+		doctype, name = key
+		title_field = "requirement_title" if doctype == req.REQUIREMENT else "title"
+		return {"doctype": doctype, "name": name, "title": self.contents[key].get(title_field) or name}
+
+
+def _revision_view(snapshot: dict, source: ReferenceKey, readable) -> RevisionView:
+	visible = _readable_snapshot(snapshot, source[0], readable)
+	entries = {
+		**{(req.REQUIREMENT, name): row["content"] for name, row in visible["requirements"].items()},
+		**{(source[0], name): row["content"] for name, row in visible["specifications"].items()},
+	}
+	paths = defaultdict(list)
+	pending = [(source, ())]
+	while pending:
+		key, path = pending.pop()
+		if key not in entries or key in path:
+			continue
+		paths[key].append(path)
+		pending.extend((tuple(item), (*path, key)) for item in reversed(entries[key].get("items", ())))
+	return RevisionView({key: entries[key] for key in paths}, dict(paths))
+
+
+def _revision_fields(
+	key: ReferenceKey, previous: dict, current: dict,
+) -> list[RevisionFieldChange]:
+	keys = req.REQUIREMENT_CONTENT_FIELDS if key[0] == req.REQUIREMENT else ("title", "description")
+	fields: list[RevisionFieldChange] = [
+		{"field": field, "before": previous.get(field, ""), "after": current.get(field, "")}
+		for field in keys
+		if previous.get(field, "") != current.get(field, "")
+	]
+	if previous.get("goals", []) != current.get("goals", []):
+		fields.append(
+			{
+				"field": "goals",
+				"before": [{"doctype": "Goal", "name": name, "title": name} for name in previous.get("goals", ())],
+				"after": [{"doctype": "Goal", "name": name, "title": name} for name in current.get("goals", ())],
+			}
+		)
+	return fields
+
+
+def _revision_changes(
+	subject: ReferenceKey, previous: RevisionView, current: RevisionView,
+) -> list[RevisionChange]:
+	keys = [subject] if subject[0] == req.REQUIREMENT else dict.fromkeys((*current.contents, *previous.contents))
+	changes: list[RevisionChange] = []
+	for key in keys:
+		before = previous.contents.get(key, {})
+		after = current.contents.get(key, {})
+		fields = _revision_fields(key, before, after) if before and after else []
+		old_edges = [tuple(item) for item in before.get("items", ())]
+		new_edges = [tuple(item) for item in after.get("items", ())]
+		old_set, new_set = set(old_edges), set(new_edges)
+		added = [current.reference(item) for item in new_edges if item not in old_set]
+		removed = [previous.reference(item) for item in old_edges if item not in new_set]
+		old_order = [item for item in old_edges if item in new_set]
+		new_order = [item for item in new_edges if item in old_set]
+		if old_order != new_order:
+			fields.append(
+				{
+					"field": "items",
+					"before": [previous.reference(item) for item in old_order],
+					"after": [current.reference(item) for item in new_order],
+				}
+			)
+		if not (fields or added or removed):
+			continue
+		view = current if key in current.contents else previous
+		paths = dict.fromkeys((*current.paths.get(key, ()), *previous.paths.get(key, ())))
+		changes.append(
+			{
+				"document": view.reference(key),
+				"paths": [
+					[(current if parent in current.contents else previous).reference(parent) for parent in path]
+					for path in paths
+					if path
+				],
+				"fields": fields,
+				"added": added,
+				"removed": removed,
+			}
+		)
+	return changes
+
+
+def _revision_stamp(row, view: RevisionView) -> RevisionStamp:
+	return {
+		"source": view.reference((row.reference_doctype, row.reference_name)),
+		"round_number": row.round_number,
+		"decision": row.decision,
+		"at": row.decided_at or row.submitted_at,
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def approval_comparison(doctype: str, name: str) -> ApprovalComparison:
+	if doctype not in req.SOURCE_TYPES:
+		frappe.throw(_("Choose a requirement, a specification or a specification template."))
+	doc = access.check_document(doctype, name)
+	subject = (doctype, name)
+	readable = cache(req.can_read)
+	rounds = _history_rows(doc, readable)
+	submitted = next(
+		(
+			row for row in rounds
+			if (row.reference_doctype, row.reference_name) == subject and row.decision == REVIEW
+		),
+		None,
+	) if doc.get("workflow_state") == REVIEW else None
+	reviewed = sorted(
+		(
+			row for row in rounds
+			if row.decision in (APPROVED, "Rejected")
+			and (not submitted or (row.decided_at or row.submitted_at) <= submitted.submitted_at)
+		),
+		key=lambda row: (row.decision == APPROVED, row.decided_at or row.submitted_at, row.name),
+		reverse=True,
+	)
+	for row in reviewed:
+		previous = _revision_view(json.loads(row.snapshot), (row.reference_doctype, row.reference_name), readable)
+		if subject not in previous.contents:
+			continue
+		snapshot = json.loads(submitted.snapshot) if submitted else _snapshot(doc, check_permission=False)
+		current = _revision_view(snapshot, subject, readable)
+		return {
+			"previous": _revision_stamp(row, previous),
+			"submitted": _revision_stamp(submitted, current) if submitted else None,
+			"changes": _revision_changes(subject, previous, current),
+		}
+	return {"previous": None, "submitted": None, "changes": []}
 
 
 def _own_specification_state(doc: Document, latest_status: str) -> str:

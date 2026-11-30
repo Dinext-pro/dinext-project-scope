@@ -172,6 +172,11 @@ class TestScopeReportPermissions(FrappeTestCase):
 			self.assertIn("result", result)
 			with self.assertRaises(frappe.PermissionError):
 				run(report, filters={"project": other.name}, ignore_prepared_report=True)
+			coverage = {"project": other.name, "coverage": "without_active_results"}
+			with self.assertRaises(frappe.PermissionError):
+				run("Requirement Traceability Matrix", filters=coverage, ignore_prepared_report=True)
+			with self.assertRaises(frappe.PermissionError):
+				export.download("Requirement Traceability Matrix", coverage)
 		finally:
 			frappe.set_user("Administrator")
 

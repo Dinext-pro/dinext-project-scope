@@ -350,6 +350,130 @@ frappe.provide("dinext_project_scope.requirement_forms");
 		dialog.show();
 	}
 
+	function revisionValue(label, value, side) {
+		const block = element("div");
+		block.dataset.revisionSide = side;
+		block.append(element("strong", label));
+		if (Array.isArray(value) && value.length) {
+			const list = element("ol", null, "requirement-form-links");
+			for (const ref of value) {
+				const item = element("li");
+				item.append(link(ref.doctype, ref.name, ref.title));
+				list.append(item);
+			}
+			block.append(list);
+		} else {
+			block.append(
+				element(
+					"p",
+					Array.isArray(value) ? "—" : value || "—",
+					"requirement-form-snapshot-text"
+				)
+			);
+		}
+		return block;
+	}
+
+	function revisionDescription(label, revision) {
+		const row = element("p");
+		row.append(element("strong", label));
+		if (revision) {
+			const { source } = revision;
+			row.append(
+				" · ",
+				link(source.doctype, source.name, source.title),
+				" · ",
+				__("Round {0}", [revision.round_number]),
+				" · ",
+				__(revision.decision, null, "Project Scope Approval"),
+				" · ",
+				frappe.datetime.str_to_user(revision.at)
+			);
+		}
+		return row;
+	}
+
+	function revisionDetails(change) {
+		const section = element("section", null, "requirement-revision-change");
+		const { document: record } = change;
+		const heading = element("h6");
+		heading.append(link(record.doctype, record.name, record.title));
+		section.append(heading);
+		for (const path of change.paths) {
+			const branch = element("p", null, "text-muted small");
+			for (const reference of path) {
+				branch.append(link(reference.doctype, reference.name, reference.title), " › ");
+			}
+			branch.append(record.title);
+			section.append(branch);
+		}
+		const labels = {
+			requirement_title: __("Requirement"),
+			title: __("Title"),
+			description: __("Description"),
+			reason: __("Reason / Justification"),
+			kind: __("Kind"),
+			priority: __("Priority"),
+			requirement_importance: __("Importance"),
+			goals: __("Goals"),
+			items: __("Order in composition"),
+		};
+		for (const { field, before, after } of change.fields) {
+			const format = (value) => {
+				if (!value) return value;
+				if (field === "kind") return __(value, null, "Requirement Kind");
+				if (["priority", "requirement_importance"].includes(field)) return __(value);
+				return value;
+			};
+			const values = element("div", null, "requirement-revision-values");
+			values.append(
+				revisionValue(__("Previous value"), format(before), "before"),
+				revisionValue(__("Current value"), format(after), "after")
+			);
+			section.append(element("p", labels[field], "requirement-revision-field"), values);
+		}
+		if (change.added.length || change.removed.length) {
+			const members = element("div", null, "requirement-revision-values");
+			if (change.added.length)
+				members.append(revisionValue(__("Added to composition"), change.added, "added"));
+			if (change.removed.length)
+				members.append(
+					revisionValue(__("Removed from composition"), change.removed, "removed")
+				);
+			section.append(members);
+		}
+		return section;
+	}
+
+	async function showComparison(frm, name) {
+		const comparison = await request(`${approvalApi}.approval_comparison`, {
+			doctype: frm.doctype,
+			name,
+		});
+		if (!current(frm, name)) return;
+		const dialog = new frappe.ui.Dialog({
+			title: __("What changed"),
+			size: "large",
+			fields: [{ fieldname: "comparison", fieldtype: "HTML" }],
+		});
+		const content = dialog.get_field("comparison").$wrapper.get(0);
+		if (!comparison.previous) {
+			content.append(placeholder(__("No reviewed revision is available for comparison.")));
+		} else {
+			content.append(
+				revisionDescription(__("Previous revision"), comparison.previous),
+				revisionDescription(
+					comparison.submitted ? __("Submitted revision") : __("Saved revision"),
+					comparison.submitted
+				)
+			);
+			if (!comparison.changes.length)
+				content.append(placeholder(__("No visible content changes.")));
+			for (const change of comparison.changes) content.append(revisionDetails(change));
+		}
+		dialog.show();
+	}
+
 	function toolbar(frm, status, title) {
 		const bar = element("div", null, "requirement-form-toolbar");
 		const heading = element("h5", title);
@@ -361,7 +485,8 @@ frappe.provide("dinext_project_scope.requirement_forms");
 		bar.append(
 			heading,
 			state,
-			button(__("Approval history"), () => showHistory(frm.doctype, frm.doc.name))
+			button(__("Approval history"), () => showHistory(frm.doctype, frm.doc.name)),
+			button(__("What changed"), () => showComparison(frm, frm.doc.name))
 		);
 		return bar;
 	}

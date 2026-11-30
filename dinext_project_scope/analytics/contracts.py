@@ -31,9 +31,11 @@ class ReportFiltersFormInput(ResultFiltersFormInput, total=False):
 	kind: str
 	kind_missing: int
 	author: str
+	author_type: str
 	priority: str
 	requirement_importance: str
 	without_results: int
+	coverage: str
 	responsibility: str | list[str]
 	project_role: str
 	responsible_type: str

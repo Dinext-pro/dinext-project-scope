@@ -583,6 +583,42 @@ describe("Project scope reports", () => {
 		cy.location("pathname").should("eq", `/app/project-deliverable/${fixture.result}`);
 	});
 
+	it("selects a User author and Contact responsible and clears the previous type's value", () => {
+		cy.login(fixture.actor, fixture.password);
+		openReport(traceability, { project: fixture.project });
+		for (const [field, kind, name] of [
+			["author", "User", fixture.actor],
+			["responsible", "Contact", fixture.contact],
+		]) {
+			cy.get(`.page-form:visible select[data-fieldname="${field}_type"]`).select(kind);
+			const picker = `.page-form:visible [data-fieldname="${field}"].frappe-control`;
+			cy.get(`${picker} input:visible`).type(name);
+			linkOption(picker, name).click();
+		}
+		rowLink(`${fixture.title} unlinked`).should("be.visible");
+		rowLink(`${fixture.title} analyzed child`).should("not.exist");
+		cy.get('.page-form:visible select[data-fieldname="author_type"]').select("Contact");
+		cy.window().should(({ frappe }) => {
+			expect(frappe.query_report.get_filter_value("author")).to.not.be.ok;
+			expect(frappe.query_report.get_filter_value("responsible")).to.eq(fixture.contact);
+		});
+	});
+
+	it("filters requirements without active deliverables and exports the same selection", () => {
+		openReport(traceability, { project: fixture.project });
+		cy.get('.page-form:visible select[data-fieldname="coverage"]').select(
+			"without_active_results"
+		);
+		rowLink(`${fixture.title} unlinked`)
+			.closest(".ag-row")
+			.should("contain.text", "No linked deliverables in this project");
+		rowLink(`${fixture.title} analyzed child`).should("not.exist");
+		downloadExcel("requirement_traceability_matrix", {
+			project: fixture.project,
+			coverage: "without_active_results",
+		});
+	});
+
 	it("refreshes ancestor progress and overdue styling after saving changed work", () => {
 		cy.login(fixture.actor, fixture.password);
 		const filters = { project: fixture.project };

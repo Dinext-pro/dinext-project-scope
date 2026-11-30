@@ -107,6 +107,7 @@ class RequirementRow(TypedDict):
 	name: str
 	title: str
 	parent: str | None
+	is_group: bool
 	status: str
 	kind: str | None
 	author: str | None
@@ -581,6 +582,7 @@ def _rows(graph: Composition) -> list[RequirementRow]:
 				"name": name,
 				"title": doc.requirement_title,
 				"parent": parent,
+				"is_group": bool(doc.is_group),
 				"status": doc.status,
 				"kind": doc.kind,
 				"author": author,

@@ -492,6 +492,72 @@ class TestProjectRequirement(FrappeTestCase):
 				original,
 			)
 
+	def test_compares_requirement_text_with_the_revision_approved_in_its_specification(self):
+		requirement = self.make_requirement(description="Original instruction")
+		specification = self.make_specification([(requirement.doctype, requirement.name)])
+		self.vote(specification, "Submit for Review")
+		self.vote(specification, "Approve")
+		requirement.reload()
+		requirement.description = "Record the tracking number before dispatch"
+		requirement.save()
+
+		result = requirement_approval.approval_comparison(requirement.doctype, requirement.name)
+		self.assertEqual(result["previous"]["source"]["name"], specification.name)
+		self.assertEqual(result["previous"]["decision"], "Approved")
+		self.assertIsNone(result["submitted"])
+		[change] = result["changes"]
+		self.assertEqual(change["document"]["name"], requirement.name)
+		self.assertEqual(
+			change["fields"],
+			[{"field": "description", "before": "Original instruction",
+			  "after": "Record the tracking number before dispatch"}],
+		)
+		self.assertEqual(requirement.reload().status, "Approved")
+
+	def test_compares_submitted_nested_composition_and_omits_hidden_branch(self):
+		removed = self.make_requirement(requirement_title="Old rule")
+		added = self.make_requirement(requirement_title="New rule")
+		nested = self.make_specification([(removed.doctype, removed.name)])
+		root = self.make_specification([(nested.doctype, nested.name)])
+		self.vote(root, "Submit for Review")
+		self.vote(root, "Approve")
+
+		nested.set("items", [{"reference_doctype": added.doctype, "reference_name": added.name}])
+		nested.save()
+		self.vote(root, "Submit for Review")
+		nested.description = "A draft change after resubmission"
+		nested.save()
+
+		result = requirement_approval.approval_comparison(root.doctype, root.name)
+		self.assertEqual(result["previous"]["round_number"], 1)
+		self.assertEqual(result["submitted"]["round_number"], 2)
+		[branch] = result["changes"]
+		self.assertEqual(branch["document"]["name"], nested.name)
+		self.assertEqual([[node["name"] for node in path] for path in branch["paths"]], [[root.name]])
+		self.assertEqual([node["name"] for node in branch["removed"]], [removed.name])
+		self.assertEqual([node["name"] for node in branch["added"]], [added.name])
+		self.assertFalse(branch["fields"])
+
+		can_read = requirements.can_read
+		with patch.object(
+			requirements, "can_read", side_effect=lambda doctype, name: name != nested.name and can_read(doctype, name)
+		):
+			result = requirement_approval.approval_comparison(root.doctype, root.name)
+		self.assertEqual(result["changes"], [])
+
+	def test_compares_rejected_template_when_there_is_no_approved_revision(self):
+		template = self.make_specification([], template=True)
+		self.assertIsNone(requirement_approval.approval_comparison(template.doctype, template.name)["previous"])
+		self.vote(template, "Submit for Review")
+		self.vote(template, "Reject", comment="Include the reconciliation steps")
+		template.reload()
+		template.description = "Include the reconciliation steps"
+		template.save()
+
+		result = requirement_approval.approval_comparison(template.doctype, template.name)
+		self.assertEqual(result["previous"]["decision"], "Rejected")
+		self.assertEqual(result["changes"][0]["fields"][0]["after"], "Include the reconciliation steps")
+
 	def test_submission_without_an_approver_preserves_draft(self):
 		doc = self.make_requirement(responsible=None)
 		workflow = workflow_context(doc)[1]

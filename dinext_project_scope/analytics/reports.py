@@ -58,6 +58,7 @@ REQUIREMENT_FILTERS = (
 	"requirement_importance",
 	"status",
 )
+COVERAGE_FILTERS = ("without_active_results", "results_completed", "open_results")
 CONSTRAINT_FILTERS = (
 	"record_type",
 	"category",
@@ -140,6 +141,23 @@ def scope_requirement_rows(project):
 	return {row["name"]: row for row in project_rows(project)}
 
 
+def requirement_coverage(requirement: dict, results: list[dict]) -> tuple[str, str] | None:
+	if requirement.get("is_group") or requirement.get("status") == "Cancelled":
+		return None
+	active = [row for row in results if row.get("status") != "Cancelled"]
+	if not active:
+		return "without_active_results", (
+			_("Only cancelled deliverables are linked") if results else _("No linked deliverables in this project")
+		)
+	accepted = all(row.get("status") == "Completed" and not cint(row.get("requires_recheck")) for row in active)
+	implemented = requirement.get("status") == "Done"
+	if accepted and not implemented:
+		return "results_completed", _("All active deliverables are completed")
+	if not accepted and implemented:
+		return "open_results", _("Active deliverables still need work or acceptance")
+	return None
+
+
 def traceability(filters):
 	from dinext_project_scope.requirements import (
 		PARTICIPANT_DEFAULTS,
@@ -148,6 +166,9 @@ def traceability(filters):
 	)
 
 	filters = filters.copy()
+	coverage = filters.get("coverage")
+	if coverage and coverage not in COVERAGE_FILTERS:
+		frappe.throw(_("Invalid report filters."))
 	for field, default_type in PARTICIPANT_DEFAULTS.items():
 		type_field = f"{field}_type"
 		if filters.get(type_field) and filters[type_field] not in PARTICIPANT_TYPES:
@@ -175,12 +196,21 @@ def traceability(filters):
 		getdate(),
 		other_work=data.available_other_work(project, structure),
 	)
-	selected = {
-		name
-		for name, row in candidates.items()
-		if data.matches(row, filters, REQUIREMENT_FILTERS)
-		and (not cint(filters.get("without_results")) or not relations.get(name))
-	}
+	selected = {}
+	for name, row in candidates.items():
+		result_names = relations.get(name, ())
+		if (
+			not data.matches(row, filters, REQUIREMENT_FILTERS)
+			or (cint(filters.get("without_results")) and result_names)
+		):
+			continue
+		note = None
+		if coverage:
+			result = requirement_coverage(row, [deliverables[result_name] for result_name in result_names])
+			if not result or result[0] != coverage:
+				continue
+			note = result[1]
+		selected[name] = note
 	visible = set(selected)
 	for name in selected:
 		parent = full[name].get("parent")
@@ -202,7 +232,7 @@ def traceability(filters):
 			"category": requirement.get("kind"),
 			"status": status,
 			"status_tone": data.STATUS_TONES.get(status) if has_results else "red",
-			"status_note": "No linked deliverables in this project" if not has_results else None,
+			"status_note": selected.get(name) or ("No linked deliverables in this project" if not has_results else None),
 			"approval_stale": bool(requirement.get("approval_stale")),
 			"context_only": name not in selected,
 			"children": [],
