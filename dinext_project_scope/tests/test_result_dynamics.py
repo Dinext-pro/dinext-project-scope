@@ -317,6 +317,16 @@ class TestResultDynamics(TestCase):
 		args.pop("baseline_date")
 		self.assertIsNone(cutoff_week()["forecast"])
 
+	def test_weekly_comparison_keeps_remote_date_markers_without_filling_empty_years(self):
+		self.add(deliverable("a", progress=40))
+		self.journal = [event("a", "2026-11-16T18:00", 30)]
+		normal = self.read()["weekly_comparison"]
+		distant = self.read(reporting_date="2036-11-29", baseline_date="2016-04-12")["weekly_comparison"]
+
+		self.assertEqual(distant[0]["start_date"], "2016-04-11")
+		self.assertEqual(len(distant), len(normal) + 1)
+		self.assertEqual(distant[1:], normal)
+
 	def test_missing_history_and_schedule_leave_gaps(self):
 		self.add(
 			deliverable("a", planned_end_date=None, expected_end_date="2026-11-23"),

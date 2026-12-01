@@ -3,6 +3,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
+from itertools import pairwise
 from json import JSONDecodeError, loads
 from math import ceil
 from operator import itemgetter
@@ -79,7 +80,7 @@ def project_result_dynamics(
 		"category": category,
 		"responsible": data.result_responsible_chart(matching, responsibles, selected),
 		"weekly": weekly_progress(series["actual"], cutoff),
-		"weekly_comparison": weekly_comparison(series, time_range, cutoff, baseline),
+		"weekly_comparison": weekly_comparison(series, cutoff, baseline),
 	}
 
 
@@ -206,8 +207,7 @@ def weekly_progress(actual: list[ProgressPoint], cutoff: date) -> list[WeeklyPro
 	"""Compare the daily step series at consecutive week ends, through the cutoff."""
 	if not actual:
 		return []
-	first_day = getdate(actual[0][0])
-	start = first_day - timedelta(days=first_day.weekday())
+	start = week_start(getdate(actual[0][0]))
 	observations = iter((getdate(day), progress) for day, progress in actual)
 	observation = next(observations, None)
 	previous = current = None
@@ -217,7 +217,7 @@ def weekly_progress(actual: list[ProgressPoint], cutoff: date) -> list[WeeklyPro
 		while observation is not None and observation[0] <= end:
 			current = observation[1]
 			observation = next(observations, None)
-		delta = current - previous if current is not None and previous is not None else None
+		delta = progress_change(previous, current)
 		weeks.append({"start_date": str(start), "end_date": str(end), "delta": delta})
 		previous = current
 		start = end + timedelta(days=1)
@@ -225,7 +225,7 @@ def weekly_progress(actual: list[ProgressPoint], cutoff: date) -> list[WeeklyPro
 
 
 def weekly_comparison(
-	series: DynamicsSeries, time_range: tuple[date, date], cutoff: date, baseline: date | None
+	series: DynamicsSeries, cutoff: date, baseline: date | None
 ) -> list[WeeklyComparisonPoint]:
 	"""Sample the same trajectories as Result dynamics at calendar week boundaries."""
 	if not any(series.values()):
@@ -235,16 +235,27 @@ def weekly_comparison(
 		for key, values in series.items()
 	}
 	actual, planned, forecast, trend = (points[key] for key in ("actual", "planned", "forecast", "trend"))
-	first, last = time_range
-	monday = first - timedelta(days=first.weekday())
+	forecast_span = changing_span(forecast) or ((cutoff, cutoff) if forecast else None)
+	spans = (
+		(actual[0][0], cutoff) if actual else None,
+		changing_span(planned),
+		forecast_span,
+		(trend[0][0], trend[-1][0]) if trend else None,
+	)
+	starts = {week_start(baseline)} if baseline else set()
+	for span in spans:
+		if span:
+			first, last = span
+			monday = week_start(first)
+			starts.update(monday + timedelta(days=offset) for offset in range(0, (last - monday).days + 1, 7))
+
 	weeks: list[WeeklyComparisonPoint] = []
-	for offset in range(0, (last - monday).days + 1, 7):
-		start = monday + timedelta(days=offset)
+	for start in sorted(starts):
 		end = start + timedelta(days=min(6, (date.max - start).days))
 		previous = start - timedelta(days=1) if start > date.min else start
 		forecast_from = None
 		forecast_delta = None
-		if forecast and end >= cutoff and start <= forecast[-1][0]:
+		if forecast_span and end >= cutoff and start <= forecast_span[1]:
 			if start <= cutoff:
 				forecast_from = baseline if baseline and start <= baseline <= end else previous
 				opening = sample_progress(actual, forecast_from, step=True) if forecast_from <= cutoff else None
@@ -263,6 +274,16 @@ def weekly_comparison(
 			}
 		)
 	return weeks
+
+
+def week_start(day: date) -> date:
+	return day - timedelta(days=day.weekday())
+
+
+def changing_span(points: ProgressTimeline) -> tuple[date, date] | None:
+	"""Exclude flat tails added to the cumulative chart for its date markers."""
+	changes = [(start, end) for (start, before), (end, after) in pairwise(points) if before != after]
+	return (changes[0][0], changes[-1][1]) if changes else None
 
 
 def sample_progress(points: ProgressTimeline, day: date, *, step: bool = False) -> float | None:
