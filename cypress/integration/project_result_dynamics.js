@@ -752,7 +752,7 @@ describe("Project result dynamics", () => {
 			});
 			cy.wait("@tree");
 			withChart("weekly", (instance, option) => {
-				const { frappe } = instance.getDom().ownerDocument.defaultView;
+				const { echarts, frappe } = instance.getDom().ownerDocument.defaultView;
 				const dateLabel = (date) => frappe.datetime.str_to_user(date);
 				const series = Object.fromEntries(option.series.map((item) => [item.id, item]));
 				const { actual, planned, forecast, trend } = series;
@@ -798,11 +798,16 @@ describe("Project result dynamics", () => {
 				expect(plan.width).to.be.closeTo(fact.width, 1);
 				expect(plan.width).to.be.closeTo(projection.width, 1);
 
-				const points = ["actual", "forecast"].map((seriesId) => ({
+				const tooltipSeries = ["actual", "forecast", "planned", "trend"];
+				const points = tooltipSeries.map((seriesId) => ({
 					dataIndex: week,
 					seriesId,
 				}));
 				const tooltip = option.tooltip[0].formatter(points);
+				for (const key of tooltipSeries) {
+					const marker = echarts.format.getTooltipMarker(palette[key]);
+					expect(tooltip, `${key} tooltip color`).to.include(marker + series[key].name + " ");
+				}
 				const sign = actualChange < 0 ? "" : "+";
 				expect(tooltip).to.include(
 					`Actual ${sign}${actualChange} pp (${dateLabel(priorSunday)} – ${dateLabel(
@@ -812,7 +817,7 @@ describe("Project result dynamics", () => {
 				expect(tooltip).to.include(
 					`Forecast +${forecastChange} pp (${dateLabel(cutoff)} – ${dateLabel(end)})`
 				);
-				expect(tooltip).to.include(`Weekly total +${actualChange + forecastChange} pp`);
+				expect(tooltip).to.include(`<br>Weekly total +${actualChange + forecastChange} pp`);
 				expect(option.tooltip[0].formatter([points[1]])).not.to.include("Weekly total");
 			});
 		}

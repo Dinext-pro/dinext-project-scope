@@ -1470,6 +1470,8 @@
 	function resultWeeklyOption(element, weeks, reporting, filename) {
 		const colors = chartColors();
 		const styles = resultProgressStyles(element);
+		const { getTooltipMarker } = window.echarts.format;
+		const escapeText = frappe.utils.escape_html;
 		const locale = frappe.boot.user?.language?.replaceAll("_", "-");
 		const format = new Intl.NumberFormat(locale || undefined, {
 			maximumFractionDigits: 2,
@@ -1518,18 +1520,21 @@
 			},
 			tooltip: {
 				trigger: "axis",
-				renderMode: "richText",
+				renderMode: "html",
 				confine: true,
+				extraCssText:
+					"box-sizing: border-box; max-width: 100%; white-space: normal; overflow-wrap: anywhere;",
 				formatter(points) {
 					const week = weeks[points[0]?.dataIndex];
 					if (!week) return "";
-					const rows = [period(week.start_date, week.end_date)];
+					const rows = [escapeText(period(week.start_date, week.end_date))];
 					const shown = new Set();
 					for (const { seriesId } of points) {
 						const value = week[seriesId];
 						if (value == null) continue;
 						shown.add(seriesId);
-						let label = `${styles[seriesId].name} ${delta(value)}`;
+						const { name, color } = styles[seriesId];
+						let label = `${name} ${delta(value)}`;
 						if (seriesId === "actual") {
 							const previous = frappe.datetime.add_days(week.start_date, -1);
 							label += ` (${period(previous, week.factEnd)})`;
@@ -1537,12 +1542,12 @@
 						if (seriesId === "forecast") {
 							label += ` (${period(week.forecast_from, week.end_date)})`;
 						}
-						rows.push(label);
+						rows.push(getTooltipMarker(color) + escapeText(label));
 					}
 					if (shown.has("actual") && shown.has("forecast")) {
-						rows.push(`${__("Weekly total")} ${delta(week.actual + week.forecast)}`);
+						rows.push(escapeText(`${__("Weekly total")} ${delta(week.actual + week.forecast)}`));
 					}
-					return rows.join("\n");
+					return rows.join("<br>");
 				},
 			},
 			toolbox: resultChartToolbox(element, filename, colors),
