@@ -103,7 +103,14 @@ class TestScopeReportPermissions(FrappeTestCase):
 					empty_view = data.project_results(project.name, excluded)
 					self.assertEqual(empty_view["rows"], [])
 					self.assertEqual(chart_counts(empty_view), empty_counts)
-			self.assertEqual(dynamics.project_result_dynamics(project.name, filters)["category"]["count"], 1)
+			payload = dynamics.project_result_dynamics(project.name, filters)
+			self.assertEqual(payload["category"]["count"], 1)
+			self.assertEqual(
+				view["responsible"],
+				{"selected": "", "items": [{"value": data.ONLY_EMPTY, "label": "", "count": 1}]},
+			)
+			self.assertEqual(view["responsible"], payload["responsible"])
+			self.assertEqual(payload["weekly"][-1]["end_date"], payload["cutoff"])
 			export.download_project_results(project.name, filters)
 			workbook = load_workbook(BytesIO(frappe.response["filecontent"]), read_only=True)
 			try:

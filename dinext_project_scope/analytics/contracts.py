@@ -123,12 +123,24 @@ class RootProgressResponse(TypedDict):
 	planned_progress: NotRequired[float | None]
 
 
+class ResponsibleItem(TypedDict):
+	value: str
+	label: str
+	count: int
+
+
+class ResponsibleDynamics(TypedDict):
+	selected: str
+	items: list[ResponsibleItem]
+
+
 class ProjectResultsResponse(TypedDict):
 	rows: list[ResultRow]
 	comparison: ResultComparison
 	counts: dict[str, list[DistributionItem]]
 	options: dict[str, list[DistributionItem]]
 	scope_groups: list[ResultScopeGroup]
+	responsible: ResponsibleDynamics
 	progress: RootProgressResponse
 
 
@@ -153,15 +165,10 @@ class CategoryDynamics(TypedDict):
 	series: DynamicsSeries
 
 
-class ResponsibleItem(TypedDict):
-	value: str
-	label: str
-	count: int
-
-
-class ResponsibleDynamics(TypedDict):
-	selected: str
-	items: list[ResponsibleItem]
+class WeeklyProgressPoint(TypedDict):
+	start_date: str
+	end_date: str
+	delta: float | None
 
 
 class ProjectResultDynamicsResponse(TypedDict):
@@ -171,6 +178,7 @@ class ProjectResultDynamicsResponse(TypedDict):
 	range: list[str]
 	category: CategoryDynamics
 	responsible: ResponsibleDynamics
+	weekly: list[WeeklyProgressPoint]
 
 
 class ResponsibilityBadge(TypedDict):

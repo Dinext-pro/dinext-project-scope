@@ -65,7 +65,9 @@ class TestResultDynamics(TestCase):
 			patch.object(data, "load_structure", return_value=self.structure),
 			patch.object(data, "load_assignments", return_value=self.assignments),
 			patch.object(data, "result_tree_responsibilities", return_value=self.codes),
-			patch.object(data, "participant_names", return_value={("Contact", "member"): "External member"}),
+			patch.object(
+				data, "participant_profiles", return_value={("Contact", "member"): {"full_name": "External member"}}
+			),
 			patch(
 				"dinext_project_scope.analytics.dynamics.getdate",
 				side_effect=lambda value=None: TODAY if value is None else getdate(value),
@@ -207,6 +209,48 @@ class TestResultDynamics(TestCase):
 		self.assertEqual(later["forecast_missing"], 0)
 		self.assertEqual(later["series"]["forecast"][-1], ["2026-11-26", 100])
 
+	def test_weekly_progress_compares_calendar_week_ends_and_preserves_signed_change(self):
+		self.add(deliverable("a", progress=45))
+		self.journal = [
+			event("a", "2026-10-31T17:00", 20),
+			event("a", "2026-11-04T17:00", 55),
+			event("a", "2026-11-08T23:00", 50),
+			event("a", "2026-11-11T17:00", 35),
+			event("a", "2026-11-24T08:00", 99),
+		]
+		expected = [
+			{"start_date": "2026-10-26", "end_date": "2026-11-01", "delta": None},
+			{"start_date": "2026-11-02", "end_date": "2026-11-08", "delta": 30},
+			{"start_date": "2026-11-09", "end_date": "2026-11-15", "delta": -15},
+			{"start_date": "2026-11-16", "end_date": "2026-11-22", "delta": 0},
+			{"start_date": "2026-11-23", "end_date": "2026-11-24", "delta": 10},
+		]
+		self.assertEqual(self.read()["weekly"], expected)
+		self.assertEqual(self.read(reporting_date="2027-01-01")["weekly"], expected)
+		historical = [*expected[:2], {**expected[2], "end_date": "2026-11-12"}]
+		self.assertEqual(
+			self.read(reporting_date="2026-11-12", baseline_date="2026-11-10")["weekly"], historical
+		)
+
+	def test_weekly_progress_uses_the_same_roots_as_the_filtered_fact(self):
+		self.add(
+			deliverable("parent", progress=70),
+			deliverable("child", "Testing", progress=80),
+			deliverable("peer", progress=10),
+			deliverable("cancelled", status="Cancelled", progress=100),
+		)
+		self.structure = {"parent": nested("child")}
+		self.journal = [
+			event("parent", "2026-11-22T23:59:59", 30),
+			event("peer", "2026-11-16T18:00", 0),
+			event("child", "2026-11-22T18:00", 60),
+			event("cancelled", "2026-11-22T18:00", 0),
+		]
+
+		self.assertEqual(self.read()["weekly"][-1]["delta"], 25)
+		self.assertEqual(self.read(filters={"category": "Testing"})["weekly"][-1]["delta"], 20)
+		self.assertEqual(self.read(filters={"status": "Cancelled"})["weekly"], [])
+
 	def test_missing_history_and_schedule_leave_gaps(self):
 		self.add(
 			deliverable("a", planned_end_date=None, expected_end_date="2026-11-23"),
@@ -217,7 +261,11 @@ class TestResultDynamics(TestCase):
 			event("b", "2026-11-20T10:00", 70, "2026-11-19"),
 		]
 
-		early = self.read(reporting_date="2026-11-18")["category"]["series"]
+		payload = self.read(reporting_date="2026-11-18")
+		self.assertEqual(
+			payload["weekly"], [{"start_date": "2026-11-16", "end_date": "2026-11-18", "delta": None}]
+		)
+		early = payload["category"]["series"]
 		self.assertTrue(all(progress is None for _, progress in early["actual"]))
 		self.assertEqual(early["forecast"], [])
 		self.assertEqual(early["trend"], [])

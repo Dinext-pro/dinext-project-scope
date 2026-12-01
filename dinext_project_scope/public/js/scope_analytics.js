@@ -1452,7 +1452,63 @@
 		};
 	}
 
-	function resultTreemapOption(chart, group, filename, colorIndex) {
+	function resultWeeklyOption(element, weeks, filename) {
+		const colors = chartColors();
+		const css = getComputedStyle(element);
+		const increase = css.getPropertyValue("--scope-dynamics-actual").trim();
+		const decrease = css.getPropertyValue("--scope-weekly-decrease").trim();
+		const locale = frappe.boot.user?.language?.replaceAll("_", "-");
+		const format = new Intl.NumberFormat(locale || undefined, {
+			maximumFractionDigits: 2,
+			signDisplay: "exceptZero",
+		});
+		const dateLabel = (value) => frappe.datetime.str_to_user(value);
+		const unit = __("pp");
+		return {
+			backgroundColor: "transparent",
+			animation: false,
+			aria: { enabled: true },
+			grid: { left: 62, right: 22, top: 36, bottom: 34 },
+			tooltip: {
+				trigger: "axis",
+				renderMode: "richText",
+				confine: true,
+				formatter(points) {
+					const week = weeks[points[0]?.dataIndex];
+					if (!week) return "";
+					const dates = `${dateLabel(week.start_date)} – ${dateLabel(week.end_date)}`;
+					return week.delta == null ? dates : `${dates}\n${format.format(week.delta)} ${unit}`;
+				},
+			},
+			toolbox: resultChartToolbox(element, filename, colors),
+			xAxis: {
+				type: "category",
+				data: weeks.map(({ start_date }) => start_date),
+				axisLabel: { color: colors.muted, hideOverlap: true, formatter: dateLabel },
+				axisLine: { onZero: false },
+			},
+			yAxis: {
+				type: "value",
+				splitNumber: 4,
+				axisLabel: { color: colors.muted, formatter: `{value} ${unit}`, hideOverlap: true },
+				splitLine: { lineStyle: { color: colors.border } },
+			},
+			series: [
+				{
+					type: "bar",
+					name: __("Weekly progress change"),
+					barMaxWidth: 32,
+					barMinHeight: 2,
+					data: weeks.map(({ delta }) => ({
+						value: delta,
+						itemStyle: { color: delta < 0 ? decrease : increase },
+					})),
+				},
+			],
+		};
+	}
+
+	function resultTreemapOption(chart, group, colorIndex) {
 		const colors = chartColors();
 		const background = getComputedStyle(chart).getPropertyValue("--card-bg").trim();
 		const palette = [
@@ -1471,12 +1527,11 @@
 			aria: { enabled: true },
 			color: palette,
 			tooltip: { trigger: "item", renderMode: "richText", confine: true },
-			toolbox: resultChartToolbox(chart, filename, colors),
 			series: [
 				{
 					type: "treemap",
-					top: 30,
-					bottom: 4,
+					top: 0,
+					bottom: 0,
 					left: 0,
 					right: 0,
 					roam: false,
@@ -1507,6 +1562,45 @@
 					})),
 				},
 			],
+		};
+	}
+
+	function resultResponsibleFilter(surface, container, refresh) {
+		const card = node("section", "dinext-scope-chart-card dinext-scope-responsible-card");
+		const chart = node("div", "dinext-scope-chart dinext-scope-chart--treemap");
+		const note = node("p", "dinext-scope-dynamics-note text-muted");
+		note.setAttribute("role", "status");
+		card.append(node("h4", "dinext-scope-heading", __("By responsible person")), chart, note);
+		container.append(card);
+		const colorIndex = chartValueColorIndex();
+		let value = "";
+		let rendered;
+		return {
+			get value() {
+				return value;
+			},
+			clear() {
+				value = "";
+			},
+			draw(group = { selected: "", items: [] }) {
+				const key = JSON.stringify(group);
+				if (rendered === key) return;
+				rendered = key;
+				note.textContent = group.items.length ? "" : __("No records match the filters.");
+				surface.registerChart(
+					chart,
+					group.items.length
+						? () => resultTreemapOption(chart, group, colorIndex)
+						: () => ({ animation: false }),
+					(instance) => {
+						instance.on("click", "series.treemap", ({ data }) => {
+							if (!data?.id) return;
+							value = value === data.id ? "" : data.id;
+							refresh();
+						});
+					}
+				);
+			},
 		};
 	}
 
@@ -1585,16 +1679,15 @@
 		};
 	}
 
-	function resultDynamics(surface, project, getQuery, onSelectResponsible) {
+	function resultDynamics(surface, project, getQuery) {
 		const element = node("div", "dinext-scope-dynamics");
-		const responsibleColorIndex = chartValueColorIndex();
 		element.hidden = true;
 		element.setAttribute("role", "region");
 		element.setAttribute("aria-label", __("Result dynamics"));
 
 		const panels = [
 			["category", __("Result dynamics")],
-			["responsible", __("By responsible person")],
+			["weekly", __("Weekly progress change")],
 		].map(([key, title]) => {
 			const card = node("section", "dinext-scope-dynamics-card");
 			card.dataset.dynamicsGroup = key;
@@ -1657,21 +1750,19 @@
 			const renderKey = JSON.stringify([group, dateRange]);
 			if (panel.rendered === renderKey) return;
 			panel.rendered = renderKey;
-			const fileKey = key === "category" ? `${key}-${data.reporting_date}` : key;
-			const filename = `${project}-result-dynamics-${fileKey}`.replace(/[<>:"/\\|?*]/g, "-");
+			const through = key === "weekly" ? data.cutoff : data.reporting_date;
+			const filename = `${project}-result-dynamics-${key}-${through}`.replace(
+				/[<>:"/\\|?*]/g,
+				"-"
+			);
 			const emptyChart = () => ({ animation: false });
-			if (key === "responsible") {
-				note.textContent = group.items.length ? "" : __("No records match the filters.");
+			if (key === "weekly") {
+				note.textContent = group.some(({ delta }) => delta != null)
+					? ""
+					: __("No weekly progress comparison is available.");
 				surface.registerChart(
 					chart,
-					group.items.length
-						? () => resultTreemapOption(chart, group, filename, responsibleColorIndex)
-						: emptyChart,
-					(instance) => {
-						instance.on("click", "series.treemap", ({ data }) => {
-							if (data?.id) onSelectResponsible(data.id);
-						});
-					}
+					group.length ? () => resultWeeklyOption(chart, group, filename) : emptyChart
 				);
 				return;
 			}
@@ -2035,14 +2126,11 @@
 		);
 		let revision = 0;
 		let appliedQuery = null;
-		let responsible = "";
+		const responsible = resultResponsibleFilter(surface, charts, refresh);
 		let overdue = false;
 		const comparison = progressControls(surface, refresh);
 		const scopeFilters = resultScopeFilters(surface, refresh);
-		const dynamics = resultDynamics(surface, project, dynamicsQuery, (value) => {
-			responsible = responsible === value ? "" : value;
-			return refresh();
-		});
+		const dynamics = resultDynamics(surface, project, dynamicsQuery);
 		surface.root.append(charts, scopeFilters.element, dynamics.element, table);
 		const tableOptions = {
 			expand: "roots",
@@ -2077,7 +2165,7 @@
 		}
 
 		function clearFilters() {
-			responsible = "";
+			responsible.clear();
 			overdue = false;
 			scopeFilters.clear();
 			for (const panel of panels) panel.setValue("");
@@ -2088,7 +2176,7 @@
 			const filters = Object.fromEntries(
 				panels.map((panel) => [panel.key, panel.getValue() || ""])
 			);
-			if (responsible) filters.responsible = responsible;
+			if (responsible.value) filters.responsible = responsible.value;
 			if (overdue) filters.overdue = 1;
 			const scopeItems = scopeFilters.values;
 			if (scopeItems.length) filters.scope_items = scopeItems;
@@ -2101,8 +2189,9 @@
 			};
 		}
 
-		function clearDonuts() {
+		function clearChartFilters() {
 			for (const panel of panels) panel.clear();
+			responsible.draw();
 		}
 
 		async function refresh() {
@@ -2129,13 +2218,14 @@
 				if (surface.active() && request === revision) {
 					surface.table?.clearRowCheck();
 					surface.table?.refresh([]);
-					clearDonuts();
+					clearChartFilters();
 					setMessage(surface, __("Could not load project results."));
 				}
 				return;
 			}
 			if (!surface.active() || request !== revision) return;
 			scopeFilters.update(result.scope_groups);
+			responsible.draw(result.responsible);
 			const filters = JSON.parse(outerQuery.filters);
 			for (const panel of panels) {
 				const { key } = panel;

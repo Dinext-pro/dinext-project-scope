@@ -52,6 +52,8 @@
 }
 
 .dinext-scope-results .dinext-scope-charts {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	flex: 0 0 auto;
 	margin-block-start: 0;
 	margin-block-end: var(--scope-result-panel-gap, 0.75rem);
 }
@@ -61,18 +63,29 @@
 }
 
 .dinext-scope-results:has(.dinext-table--fullscreen) {
+	--scope-result-donut-height: min(8.6rem, 22dvh);
 	display: flex;
 	flex-direction: column;
 	block-size: 100dvh;
 	overflow: hidden;
 }
 
-.dinext-scope-results:has(.dinext-table--fullscreen) .dinext-scope-charts {
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+.dinext-scope-results:has(.dinext-table--fullscreen):has(.dinext-scope-dynamics:not([hidden])) {
+	--scope-result-donut-height: min(7.5rem, 18dvh);
+}
+
+.dinext-scope-responsible-card {
+	display: flex;
+	flex-direction: column;
+}
+
+.dinext-scope-chart--treemap {
+	flex: 1;
+	min-height: var(--scope-result-donut-height, 8.6rem);
 }
 
 .dinext-scope-results:has(.dinext-table--fullscreen) .dinext-scope-chart--donut {
-	height: var(--scope-result-donut-height, min(8.6rem, 22dvh));
+	height: var(--scope-result-donut-height);
 }
 
 .dinext-scope-results:has(.dinext-table--fullscreen) .dinext-scope-results-table {
@@ -216,8 +229,10 @@
 	--scope-dynamics-forecast: #8246bf;
 	--scope-dynamics-actual: #087b60;
 	--scope-dynamics-trend: #a56b09;
+	--scope-weekly-decrease: #b23a48;
 	display: grid;
-	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	flex: 0 0 auto;
 	gap: 0.75rem;
 	margin-block-end: var(--scope-result-panel-gap, 0.75rem);
 }
@@ -231,6 +246,7 @@
 	--scope-dynamics-forecast: #c090f4;
 	--scope-dynamics-actual: #63c8a1;
 	--scope-dynamics-trend: #edba56;
+	--scope-weekly-decrease: #f58b95;
 }
 
 .dinext-scope-dynamics-chart {
@@ -248,11 +264,6 @@
 
 .dinext-scope-results:has(.dinext-table--fullscreen) .dinext-scope-dynamics-chart {
 	height: var(--scope-result-dynamics-height, min(13rem, 25dvh));
-}
-
-.dinext-scope-results:has(.dinext-table--fullscreen):has(.dinext-scope-dynamics:not([hidden]))
-	.dinext-scope-chart--donut {
-	height: var(--scope-result-donut-height, min(7.5rem, 18dvh));
 }
 
 .dinext-scope-heading {

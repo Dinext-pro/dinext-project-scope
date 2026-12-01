@@ -2,7 +2,7 @@ const fixtureApi = "dinext_project_scope.tests.scope_ui_test_helpers";
 export const exportMethod = "/api/method/dinext_project_scope.analytics.export.download";
 export const table = ".dinext-scope-table:visible";
 
-export function useReportFixture() {
+export function useReportFixture(options = {}) {
 	const fixture = {};
 	const runId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (part) =>
 		part.toString(16).padStart(2, "0")
@@ -13,9 +13,9 @@ export function useReportFixture() {
 	};
 	before(() => {
 		prepareDesk();
-		cy.call(`${fixtureApi}.create_report_fixture`, { run_id: runId }).then(({ body }) => {
-			Object.assign(fixture, body.message);
-		});
+		cy.call(`${fixtureApi}.create_report_fixture`, { ...options, run_id: runId }).then(
+			({ body }) => Object.assign(fixture, body.message)
+		);
 	});
 	beforeEach(() => cy.login());
 	after(() => {

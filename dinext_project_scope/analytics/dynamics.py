@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date, timedelta
 from json import JSONDecodeError, loads
 from math import ceil
@@ -12,9 +12,10 @@ from dinext_project_scope.analytics import data
 from dinext_project_scope.analytics.contracts import (
 	CategoryDynamics,
 	DynamicsSeries,
+	ProgressPoint,
 	ProjectResultDynamicsResponse,
 	ReportFilterValue,
-	ResponsibleItem,
+	WeeklyProgressPoint,
 )
 
 TREND_HORIZON = 90
@@ -36,8 +37,9 @@ def project_result_dynamics(
 	deliverables = data.get_deliverables(projects)
 	scope_links = data.load_result_scopes(project, deliverables)[1] if filters.get("scope_items") else {}
 	matching = data.matching_results(deliverables, filters, today, scope_links=scope_links)
-	groups, labels = responsible_groups(matching)
-	responsible = filters.get("responsible") or ""
+	codes = data.result_tree_responsibilities() if matching else []
+	responsibles = data.result_tree_responsibles(data.load_assignments(matching), codes) if codes else {}
+	selected = filters.get("responsible") or ""
 
 	eligible = {name for name, row in deliverables.items() if row.get("status") != "Cancelled"}
 	structure = data.load_structure(eligible)
@@ -49,7 +51,11 @@ def project_result_dynamics(
 		]
 		for name, slots in structure.items()
 	}
-	selection = groups.get(responsible, set()) if responsible else matching.keys()
+	selection = {
+		name
+		for name in matching
+		if not selected or data.matches_result_responsible(responsibles.get(name, {}), selected)
+	}
 	roots = {name: matching[name] for name in slice_roots(eligible & selection, children)}
 	journal = defaultdict(list)
 	for event in data.deliverable_log_events(roots, cutoff):
@@ -65,38 +71,9 @@ def project_result_dynamics(
 		"baseline_date": str(baseline) if baseline else None,
 		"range": [str(day) for day in time_range],
 		"category": category,
-		"responsible": {"selected": responsible, "items": group_items(groups, labels)},
+		"responsible": data.result_responsible_chart(matching, responsibles, selected),
+		"weekly": weekly_progress(category["series"]["actual"], cutoff),
 	}
-
-
-def responsible_groups(deliverables):
-	codes = data.result_tree_responsibilities() if deliverables else []
-	selected = (
-		data.select_result_assignments(data.load_assignments(deliverables), set(codes)) if codes else {}
-	)
-	names = data.participant_names(selected)
-	groups = defaultdict(set)
-	labels = {}
-	for name in deliverables:
-		for key in data.result_participant_keys(data.participant(row) for row in selected.get(name, ())):
-			groups[key].add(name)
-			if key != data.ONLY_EMPTY:
-				doctype, member = key.split(":", 1)
-				labels[key] = names.get((doctype, member), member)
-
-	duplicates = Counter(labels.values())
-	for value, label in labels.items():
-		if duplicates[label] > 1:
-			labels[value] = f"{label} ({value})"
-	return groups, labels
-
-
-def group_items(groups, labels) -> list[ResponsibleItem]:
-	items = [
-		{"value": name, "label": labels.get(name, ""), "count": len(documents)}
-		for name, documents in groups.items()
-	]
-	return sorted(items, key=lambda item: (not item["label"], item["label"].casefold(), item["value"]))
 
 
 def slice_roots(selected, children):
@@ -216,6 +193,28 @@ def actual_progress(roots, journal, cutoff, today):
 			average = sum(facts.values()) / len(roots)
 		points.append([str(day), average])
 	return points or [[str(cutoff), None]], facts
+
+
+def weekly_progress(actual: list[ProgressPoint], cutoff: date) -> list[WeeklyProgressPoint]:
+	"""Compare the daily step series at consecutive week ends, through the cutoff."""
+	if not actual:
+		return []
+	first_day = getdate(actual[0][0])
+	start = first_day - timedelta(days=first_day.weekday())
+	observations = iter((getdate(day), progress) for day, progress in actual)
+	observation = next(observations, None)
+	previous = current = None
+	weeks: list[WeeklyProgressPoint] = []
+	while start <= cutoff:
+		end = min(start + timedelta(days=6), cutoff)
+		while observation is not None and observation[0] <= end:
+			current = observation[1]
+			observation = next(observations, None)
+		delta = current - previous if current is not None and previous is not None else None
+		weeks.append({"start_date": str(start), "end_date": str(end), "delta": delta})
+		previous = current
+		start = end + timedelta(days=1)
+	return weeks
 
 
 def forecast_series(facts, expected_ends, reporting, cutoff):

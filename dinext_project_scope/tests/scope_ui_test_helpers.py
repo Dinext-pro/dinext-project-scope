@@ -5,7 +5,7 @@ from secrets import token_urlsafe
 import frappe
 import frappe.share
 from frappe.tests.ui_test_helpers import whitelist_for_tests
-from frappe.utils import add_days, getdate
+from frappe.utils import add_days, cint, getdate
 
 from dinext_project_scope.analytics.data import ACCOUNTABLE_CODE, RESPONSIBILITY
 from dinext_project_scope.deliverable_structure import from_type
@@ -62,7 +62,7 @@ def _impact(kind, level, result, **fields):
 
 
 @whitelist_for_tests(methods=["POST"])
-def create_report_fixture(run_id):
+def create_report_fixture(run_id, weekly_history=0):
 	_prefix(run_id)
 	prefix = f"Cypress report {run_id}"
 	project = make_project(prefix, f"CYPRESS-SCOPE-REPORT-{run_id}")
@@ -382,14 +382,24 @@ def create_report_fixture(run_id):
 	work.save()
 	baseline_date = add_days(getdate(), -8)
 	reporting_date = add_days(getdate(), -6)
-	for day, progress in ((baseline_date, 20), (reporting_date, 54)):
+	history = [(peer.name, baseline_date, 20), (peer.name, reporting_date, 54)]
+	if cint(weekly_history):
+		today = getdate()
+		monday = add_days(today, -today.weekday())
+		for offset, values in ((-29, (10, 20, 25)), (-22, (50, 40, 30)), (-15, (30, 30, 40))):
+			day = add_days(monday, offset)
+			history.extend(
+				(row.name, day, progress)
+				for row, progress in zip((result, peer, shared), values, strict=True)
+			)
+	for deliverable, day, progress in history:
 		entry = frappe.get_doc(
 			doctype="Project Deliverable Log",
-			deliverable=peer.name,
+			deliverable=deliverable,
 			log_date=f"{day} 18:00:00",
 			author=actor,
 			event_type="Calculation",
-			event_key=f"scope-browser-{peer.name}-{day}",
+			event_key=f"scope-browser-{deliverable}-{day}",
 			progress=progress,
 		)
 		entry.flags.in_deliverable_calculation = True

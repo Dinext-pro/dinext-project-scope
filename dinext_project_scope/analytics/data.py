@@ -16,6 +16,7 @@ from dinext_project_scope.analytics.contracts import (
 	Participant,
 	ProjectResultsResponse,
 	ReportFilterValue,
+	ResponsibleDynamics,
 	ResultFiltersFormInput,
 	ResultRow,
 	ResultScopeGroup,
@@ -240,18 +241,37 @@ def participant(row):
 	return row.get("responsible_type") or "User", row.get("responsible")
 
 
-def result_participant_keys(participants):
-	keys = {
-		f"{doctype}:{name}" for doctype, name in participants if doctype in PARTICIPANT_IMAGE_FIELDS and name
-	}
-	return keys or {ONLY_EMPTY}
+def result_participant_labels(responsibles: dict[str, list[Participant]]) -> dict[str, str]:
+	return {
+		f"{person['doctype']}:{person['name']}": person["label"]
+		for group in responsibles.values()
+		for person in group
+		if person["doctype"] in PARTICIPANT_IMAGE_FIELDS and person["name"]
+	} or {ONLY_EMPTY: ""}
 
 
 def matches_result_responsible(responsibles, value):
-	participants = (
-		(person["doctype"], person["name"]) for group in responsibles.values() for person in group
-	)
-	return value in result_participant_keys(participants)
+	return value in result_participant_labels(responsibles)
+
+
+def result_responsible_chart(deliverables, responsibles, selected: str) -> ResponsibleDynamics:
+	counts: Counter[str] = Counter()
+	labels: dict[str, str] = {}
+	for name in deliverables:
+		people = result_participant_labels(responsibles.get(name, {}))
+		counts.update(people.keys())
+		labels.update(people)
+	duplicates = Counter(labels.values())
+	items = [
+		{
+			"value": value,
+			"label": f"{label} ({value})" if duplicates[label] > 1 else label,
+			"count": counts[value],
+		}
+		for value, label in labels.items()
+	]
+	items.sort(key=lambda item: (not item["label"], item["label"].casefold(), item["value"]))
+	return {"selected": selected, "items": items}
 
 
 def matches(row, filters, fields):
@@ -869,6 +889,8 @@ def project_results(
 		scope_links=scope_links,
 	)
 	add_result_progress(rows, reporting, baseline, show_plan, today)
+	# Keep other participants selectable while the tree shows the selected participant's results.
+	responsible_candidates = matching_results(deliverables, filters, today, scope_links=scope_links)
 	scope_groups = []
 	if scope_items:
 		candidates = matching_results(
@@ -885,6 +907,9 @@ def project_results(
 		"counts": counts,
 		"options": {key: distribution(deliverables.values(), key) for key in RESULT_FILTERS},
 		"scope_groups": scope_groups,
+		"responsible": result_responsible_chart(
+			responsible_candidates, responsibles, filters.get("responsible") or ""
+		),
 		"progress": root_progress(deliverables, structure),
 	}
 

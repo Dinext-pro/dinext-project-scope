@@ -8,6 +8,8 @@ import {
 
 const host = '[data-fieldname="custom_scope_results_html"]';
 const widget = ".dinext-scope-dynamics";
+const topCharts = host + " .dinext-scope-charts";
+const treemap = topCharts + " .dinext-scope-chart--treemap";
 const toggle = 'button[title="Result dynamics"]';
 const scopeWidget = ".dinext-scope-result-scope-filters";
 const scopeToggle = 'button[title="Filter results by scope"]';
@@ -22,6 +24,7 @@ function openResults(project) {
 }
 
 function chart(group) {
+	if (group === "responsible") return cy.get(treemap);
 	return cy.get(widget + " [data-dynamics-group=" + group + "] .dinext-scope-dynamics-chart");
 }
 
@@ -117,7 +120,34 @@ function simulateFullscreen() {
 }
 
 describe("Project result dynamics", () => {
-	const fixture = useReportFixture();
+	const fixture = useReportFixture({ weekly_history: 1 });
+
+	it("shows all four filters and applies a treemap tile without loading dynamics", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(widget).should("not.be.visible");
+		cy.get(topCharts)
+			.children()
+			.should(($cards) => {
+				expect($cards).to.have.length(4);
+				const top = $cards[0].getBoundingClientRect().top;
+				for (const card of $cards) expect(card.getBoundingClientRect().top).to.eq(top);
+			});
+		withChart("responsible", (_instance, option) => {
+			expect(option.series[0].type).to.eq("treemap");
+			expect(option.toolbox || []).to.be.empty;
+		});
+		const participant = "Contact:" + fixture.contact;
+		clickTreemapTile(participant);
+		cy.wait("@tree").its("response.body.message.responsible.selected").should("eq", participant);
+		rowLink(fixture.title + " shared component").should("be.visible");
+		clickTreemapTile(participant);
+		cy.wait("@tree").its("response.body.message.responsible.selected").should("eq", "");
+		cy.get("@dynamics.all").should("have.length", 0);
+	});
 
 	it("opens one scope filter chart per type with linked result counts", () => {
 		cy.login(fixture.actor, fixture.password);
@@ -269,7 +299,7 @@ describe("Project result dynamics", () => {
 		let initialCharts;
 		charts()
 			.should(($charts) => {
-				expect($charts).to.have.length(7);
+				expect($charts).to.have.length(8);
 				for (const element of $charts) expect(currentChart(element)).to.exist;
 			})
 			.then(($charts) => {
@@ -455,7 +485,7 @@ describe("Project result dynamics", () => {
 
 		const plots = [
 			host + " .dinext-scope-charts .dinext-scope-chart--donut",
-			host + ' [data-dynamics-group="responsible"] .dinext-scope-chart',
+			treemap,
 		].join(", ");
 		const colors = ($plots) =>
 			[...$plots].map((element) => {
@@ -537,6 +567,7 @@ describe("Project result dynamics", () => {
 		cy.wait("@dynamics").then(({ request, response }) => {
 			expect(request.query.reporting_date).to.eq(fixture.reporting_date);
 			expect(response.body.message.cutoff).to.eq(fixture.reporting_date);
+			expect(response.body.message.weekly.at(-1).end_date).to.eq(fixture.reporting_date);
 			expect(response.body.message.category.series.actual.at(-1)[0]).to.eq(
 				fixture.reporting_date
 			);
@@ -562,10 +593,41 @@ describe("Project result dynamics", () => {
 		cy.get("@dynamics.all").should("have.length", 3);
 	});
 
+	it("plots signed weekly changes for the same selection as the progress lines", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics").its("response.body.message.weekly").should((weeks) => {
+			expect(weeks.slice(0, 3).map(({ delta }) => delta)).to.deep.eq([null, 30, -15]);
+		});
+		cy.get(widget + ' [data-dynamics-group="weekly"] .dinext-scope-heading').should(
+			"have.text",
+			"Weekly progress change"
+		);
+		withChart("weekly", (_instance, option) => {
+			expect(option.series[0].type).to.eq("bar");
+			const values = option.series[0].data.map(({ value }) => value);
+			expect(values.slice(0, 3)).to.deep.eq([null, 30, -15]);
+			const tooltip = option.tooltip[0].formatter([{ dataIndex: 1 }]);
+			expect(tooltip).to.match(/\d.*\s–\s.*\d/);
+			expect(tooltip).to.include("+30 pp");
+		});
+		clickTreemapTile("Contact:" + fixture.contact);
+		cy.wait("@tree");
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 1);
+		withChart("weekly", (_instance, option) => {
+			const values = option.series[0].data.map(({ value }) => value);
+			expect(values.slice(0, 3)).to.deep.eq([null, 5, 10]);
+		});
+	});
+
 	it("downloads a PNG from each ECharts toolbox", () => {
 		openResults(fixture.project);
 		cy.get(host + " " + toggle).click();
-		for (const group of ["category", "responsible"]) {
+		for (const group of ["category", "weekly"]) {
 			withChart(group, (_instance, option) =>
 				expect(option.toolbox[0].feature.saveAsImage.type).to.eq("png")
 			);
@@ -616,7 +678,10 @@ describe("Project result dynamics", () => {
 			expect(cards).to.have.length(2);
 			const [left, right] = cards.map((card) => card.getBoundingClientRect());
 			expect(left.top).to.eq(right.top);
-			expect(left.width / right.width).to.be.closeTo(2, 0.02);
+			expect(left.width).to.be.closeTo(right.width, 1);
+			const filters = [...shell.querySelector(".dinext-scope-charts").children];
+			expect(filters).to.have.length(4);
+			expect(new Set(filters.map((item) => item.getBoundingClientRect().top)).size).to.eq(1);
 		});
 		clickTreemapTile("Contact:" + fixture.contact);
 		cy.wait("@dynamics");
