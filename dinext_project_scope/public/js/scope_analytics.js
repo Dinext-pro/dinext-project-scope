@@ -2058,7 +2058,21 @@
 			control.df.onchange = onChange;
 			controls[fieldname] = control;
 		}
+		const repositionCalendars = () => {
+			const { clientWidth, clientHeight } = document.documentElement;
+			for (const control of Object.values(controls)) {
+				if (!control.datepicker?.visible) continue;
+				const { top, right, bottom, left } = control.$input.get(0).getBoundingClientRect();
+				if (bottom <= 0 || right <= 0 || top >= clientHeight || left >= clientWidth) {
+					control.datepicker.hide();
+				} else {
+					control.datepicker.setPosition();
+				}
+			}
+		};
+		window.addEventListener("scroll", repositionCalendars, true);
 		surface.disposeControls = () => {
+			window.removeEventListener("scroll", repositionCalendars, true);
 			for (const control of Object.values(controls)) control.datepicker?.destroy();
 		};
 		return { element, controls };

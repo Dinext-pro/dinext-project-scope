@@ -613,9 +613,8 @@ describe("Project result dynamics", () => {
 		});
 
 		const input = (field) => cy.get(host + " input[data-fieldname=" + field + "]");
-		const open = (field, fullscreen) => {
-			input(field).click({ scrollBehavior: false });
-			return cy.get(".datepicker.active").should(([popup]) => {
+		const calendarInView = (fullscreen) =>
+			cy.get(".datepicker.active").should(([popup]) => {
 				const doc = popup.ownerDocument;
 				const view = doc.defaultView;
 				const rect = popup.getBoundingClientRect();
@@ -634,6 +633,9 @@ describe("Project result dynamics", () => {
 					);
 				}
 			});
+		const open = (field, fullscreen) => {
+			input(field).click({ scrollBehavior: false });
+			return calendarInView(fullscreen);
 		};
 
 		open("reporting_date", true).find('[data-action="today"]').click({ scrollBehavior: false });
@@ -645,6 +647,7 @@ describe("Project result dynamics", () => {
 			.click({ scrollBehavior: false });
 		cy.wait("@tree").its("request.query.baseline_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
 		cy.wait("@dynamics").its("request.query.baseline_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
+		cy.get(host + ' .ag-header-cell[col-id="baseline_progress"]').should("exist");
 		cy.document().then((doc) => {
 			const shell = doc.fullscreenElement;
 			expect(shell).to.exist;
@@ -655,6 +658,15 @@ describe("Project result dynamics", () => {
 		for (const field of ["reporting_date", "baseline_date"]) {
 			input(field).then(([el]) => el.scrollIntoView({ block: "center", behavior: "instant" }));
 			open(field, false);
+			if (field === "reporting_date") {
+				cy.window().then((view) => {
+					const start = view.scrollY;
+					expect(start).to.be.greaterThan(0);
+					view.scrollBy({ top: -Math.min(200, start), behavior: "instant" });
+					expect(view.scrollY).to.be.lessThan(start);
+				});
+				calendarInView(false);
+			}
 			input(field).blur();
 		}
 	});
