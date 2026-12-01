@@ -650,7 +650,10 @@ describe("Project scope charts", () => {
 		const categoryChart = "Deliverables by category";
 		const child = `${fixture.title} shared component`;
 		const category = `${fixture.title} secondary`;
-		cy.get(`${resultHost} ${chartCard}`).should("have.length", 3);
+		cy.get(`${resultHost} .dinext-scope-charts .dinext-scope-chart--donut`).should(
+			"have.length",
+			3
+		);
 		chartOption(chart(categoryChart), (option) => {
 			expect(option.series[0].data).to.deep.include.members([
 				{ name: fixture.title, value: 2 },
