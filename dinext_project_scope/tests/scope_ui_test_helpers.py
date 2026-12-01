@@ -64,6 +64,7 @@ def _impact(kind, level, result, **fields):
 @whitelist_for_tests(methods=["POST"])
 def create_report_fixture(run_id, weekly_history=0):
 	_prefix(run_id)
+	weekly_history = cint(weekly_history)
 	prefix = f"Cypress report {run_id}"
 	project = make_project(prefix, f"CYPRESS-SCOPE-REPORT-{run_id}")
 	rollout = make_project(
@@ -301,7 +302,7 @@ def create_report_fixture(run_id, weekly_history=0):
 		status="Working",
 		is_group=1,
 		progress=60,
-		custom_planned_start_date=add_days(getdate(), -10),
+		custom_planned_start_date=add_days(getdate(), -40 if weekly_history else -10),
 		custom_planned_end_date=planned_end,
 		exp_end_date=add_days(getdate(), 4),
 	).insert()
@@ -383,7 +384,7 @@ def create_report_fixture(run_id, weekly_history=0):
 	baseline_date = add_days(getdate(), -8)
 	reporting_date = add_days(getdate(), -6)
 	history = [(peer.name, baseline_date, 20, None), (peer.name, reporting_date, 54, None)]
-	if cint(weekly_history):
+	if weekly_history:
 		today = getdate()
 		monday = add_days(today, -today.weekday())
 		forecast_end = add_days(today, 14)
@@ -393,6 +394,12 @@ def create_report_fixture(run_id, weekly_history=0):
 			history.extend(
 				(row.name, day, progress, forecast_end)
 				for row, progress in zip((result, peer, shared), values, strict=True)
+			)
+		for offset, snapshots in ((-26, ((20, 16), (34, 44))), (-19, ((46, 36), (36, 32)))):
+			day = add_days(monday, offset)
+			history.extend(
+				(row.name, day, progress, add_days(day, days_to_finish))
+				for row, (progress, days_to_finish) in zip((result, peer), snapshots, strict=True)
 			)
 	for deliverable, day, progress, expected_end in history:
 		entry = frappe.get_doc(

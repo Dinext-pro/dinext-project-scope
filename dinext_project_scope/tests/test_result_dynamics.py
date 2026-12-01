@@ -251,7 +251,7 @@ class TestResultDynamics(TestCase):
 		self.assertEqual(self.read(filters={"category": "Testing"})["weekly"][-1]["delta"], 20)
 		self.assertEqual(self.read(filters={"status": "Cancelled"})["weekly"], [])
 
-	def test_weekly_comparison_uses_the_baseline_only_for_the_cutoff_week_forecast(self):
+	def test_weekly_comparison_starts_forecast_at_today_for_unset_current_and_future_reporting_dates(self):
 		self.add(
 			deliverable(
 				"a",
@@ -276,23 +276,24 @@ class TestResultDynamics(TestCase):
 		self.assertAlmostEqual(ordinary["2026-11-16"]["planned"], 50)
 		self.assertAlmostEqual(ordinary[current]["planned"], 50)
 		self.assertEqual(ordinary[current]["end_date"], "2026-11-29")
-		self.assertEqual(ordinary[current]["forecast"], 55)
-		self.assertEqual(ordinary[current]["forecast_from"], "2026-11-22")
+		self.assertEqual(ordinary[current]["forecast"], 25)
+		self.assertEqual(ordinary[current]["forecast_from"], str(TODAY))
 		self.assertAlmostEqual(ordinary[current]["trend"], 40 / 9 * 7)
 		self.assertEqual(ordinary[following]["forecast"], 15)
+		self.assertEqual(ordinary[following]["forecast_from"], "2026-11-29")
 		self.assertEqual(
 			{day for day, week in ordinary.items() if week["forecast"] is not None}, {current, following}
 		)
 
-		same_week = weeks(baseline_date="2026-11-23")
-		self.assertEqual(same_week[current]["forecast"], 35)
-		self.assertEqual(same_week[current]["forecast_from"], "2026-11-23")
-		self.assertEqual(same_week[following]["forecast"], ordinary[following]["forecast"])
-		self.assertEqual(weeks(baseline_date="2026-11-19")[current], ordinary[current])
-
-		future_baseline = weeks(reporting_date="2026-11-29", baseline_date="2026-11-25")
-		self.assertIsNone(future_baseline[current]["forecast"])
-		self.assertEqual(future_baseline[following]["forecast"], 15)
+		for args in (
+			{"reporting_date": ""},
+			{"reporting_date": str(TODAY)},
+			{"baseline_date": "2026-11-23"},
+			{"reporting_date": "2026-11-29", "baseline_date": "2026-11-25"},
+		):
+			with self.subTest(**args):
+				self.assertEqual(weeks(**args), ordinary)
+		self.assertEqual(self.read()["weekly"][-1]["delta"], 30)
 
 	def test_weekly_comparison_keeps_plan_when_fact_is_missing_and_uses_the_logged_forecast(self):
 		self.add(
@@ -300,22 +301,35 @@ class TestResultDynamics(TestCase):
 				"a", progress=60, planned_start_date="2026-11-15", planned_end_date="2026-11-29"
 			)
 		)
-		args = {"reporting_date": "2026-11-23", "baseline_date": "2026-11-23"}
-
-		def cutoff_week():
+		def cutoff_week(payload):
 			return next(
-				week for week in self.read(**args)["weekly_comparison"] if week["start_date"] == "2026-11-23"
+				week for week in payload["weekly_comparison"] if week["start_date"] == "2026-11-23"
 			)
 
-		empty = cutoff_week()
+		empty = cutoff_week(self.read(reporting_date="2026-11-23"))
 		self.assertAlmostEqual(empty["planned"], 50)
 		self.assertIsNone(empty["forecast"])
 		self.assertIsNone(empty["trend"])
 		self.journal = [event("a", "2026-11-23T18:00", 50, "2026-11-29")]
-		self.assertEqual(cutoff_week()["forecast"], 50)
-		self.assertEqual(cutoff_week()["forecast_from"], "2026-11-23")
-		args.pop("baseline_date")
-		self.assertIsNone(cutoff_week()["forecast"])
+		payload = self.read(reporting_date="2026-11-23")
+		self.assertIsNone(payload["weekly"][-1]["delta"])
+		self.assertEqual(cutoff_week(payload)["forecast"], 50)
+		self.assertEqual(cutoff_week(payload)["forecast_from"], "2026-11-23")
+
+	def test_sunday_cutoff_shows_the_full_week_of_fact_and_zero_remaining_forecast(self):
+		self.add(deliverable("a", progress=80))
+		self.journal = [
+			event("a", "2026-11-15T18:00", 45, "2026-11-29"),
+			event("a", "2026-11-22T18:00", 65, "2026-11-29"),
+		]
+
+		payload = self.read(reporting_date="2026-11-22")
+		weeks = {week["start_date"]: week for week in payload["weekly_comparison"]}
+		self.assertEqual(payload["weekly"][-1]["delta"], 20)
+		self.assertEqual(weeks["2026-11-16"]["forecast_from"], "2026-11-22")
+		self.assertEqual(weeks["2026-11-16"]["forecast"], 0)
+		self.assertEqual(weeks["2026-11-23"]["forecast_from"], "2026-11-22")
+		self.assertEqual(weeks["2026-11-23"]["forecast"], 35)
 
 	def test_weekly_comparison_keeps_remote_date_markers_without_filling_empty_years(self):
 		self.add(deliverable("a", progress=40))
@@ -323,9 +337,11 @@ class TestResultDynamics(TestCase):
 		normal = self.read()["weekly_comparison"]
 		distant = self.read(reporting_date="2036-11-29", baseline_date="2016-04-12")["weekly_comparison"]
 
-		self.assertEqual(distant[0]["start_date"], "2016-04-11")
 		self.assertEqual(len(distant), len(normal) + 1)
-		self.assertEqual(distant[1:], normal)
+		self.assertEqual(distant[:-1], normal)
+		self.assertLessEqual(distant[-1]["start_date"], "2036-11-29")
+		self.assertGreaterEqual(distant[-1]["end_date"], "2036-11-29")
+		self.assertIsNone(distant[-1]["forecast"])
 
 	def test_missing_history_and_schedule_leave_gaps(self):
 		self.add(

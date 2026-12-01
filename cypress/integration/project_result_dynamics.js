@@ -630,61 +630,188 @@ describe("Project result dynamics", () => {
 		});
 	});
 
-	it("overlays the weekly plan and displays the baseline, forecast and dotted trend", () => {
+	it("stacks the cutoff week and overlays its plan when actual progress grows or falls", () => {
 		cy.login(fixture.actor, fixture.password);
 		cy.intercept("GET", treeApi).as("tree");
 		cy.intercept("GET", seriesApi).as("dynamics");
 		openResults(fixture.project);
 		cy.wait("@tree");
 		cy.get(host + " " + toggle).click();
-		let date;
-		let reference;
+		let weeks;
 		let palette;
 		cy.wait("@dynamics").then(({ response }) => {
-			const sunday = new Date(response.body.message.weekly[3].end_date);
-			sunday.setUTCDate(sunday.getUTCDate() - 1);
-			date = sunday.toISOString().slice(0, 10);
-			return changeDate("reporting_date", date);
+			weeks = response.body.message.weekly;
+		});
+		withChart("category", (_instance, option) => {
+			palette = Object.fromEntries(
+				option.series.map(({ id }, index) => [id, option.color[index]])
+			);
+		});
+
+		for (const [index, actualChange, forecastChange] of [
+			[2, 12, 13],
+			[3, -4, 7],
+		]) {
+			let start, end, cutoff, priorSunday;
+			cy.window().then(({ frappe }) => {
+				({ start_date: start, end_date: end } = weeks[index]);
+				cutoff = frappe.datetime.add_days(start, 2);
+				priorSunday = frappe.datetime.add_days(start, -1);
+				return changeDate("reporting_date", cutoff);
+			});
+			cy.wait("@dynamics").then(({ response }) => {
+				const { weekly, weekly_comparison } = response.body.message;
+				expect(weekly.at(-1)).to.deep.eq({
+					start_date: start,
+					end_date: cutoff,
+					delta: actualChange,
+				});
+				expect(
+					weekly_comparison.find(({ start_date }) => start_date === start)
+				).to.include({
+					forecast: forecastChange,
+					forecast_from: cutoff,
+				});
+			});
+			cy.wait("@tree");
+			withChart("weekly", (instance, option) => {
+				const { frappe } = instance.getDom().ownerDocument.defaultView;
+				const dateLabel = (date) => frappe.datetime.str_to_user(date);
+				const series = Object.fromEntries(option.series.map((item) => [item.id, item]));
+				const { actual, planned, forecast, trend } = series;
+				expect(planned.itemStyle).to.deep.include({
+					color: "transparent",
+					borderColor: palette.planned,
+					borderType: "dashed",
+				});
+				expect(actual.itemStyle.color).to.eq(palette.actual);
+				expect(forecast.itemStyle.color).to.eq(palette.forecast);
+				expect(trend.lineStyle).to.deep.include({ color: palette.trend, type: "dotted" });
+				expect(trend.type).to.eq("line");
+				expect(planned.z).to.be.greaterThan(Math.max(actual.z, forecast.z));
+				const markers = series["reporting-date"].markLine.data;
+				expect(markers).to.have.length(1);
+				const [marker] = markers;
+				expect(marker).to.include({ name: "Reporting date", xAxis: start });
+				expect(marker.label.formatter).to.include(dateLabel(cutoff));
+
+				const week = option.xAxis[0].data.indexOf(start);
+				const rect = (key) => {
+					const index = option.series.findIndex(({ id }) => id === key);
+					return instance
+						.getModel()
+						.getSeriesByIndex(index)
+						.getData()
+						.getItemLayout(week);
+				};
+				const zero = instance.convertToPixel({ yAxisIndex: 0 }, 0);
+				const fact = rect("actual");
+				const projection = rect("forecast");
+				const plan = rect("planned");
+				expect(fact.y).to.be.closeTo(zero, 1);
+				expect(Math.sign(fact.height)).to.eq(-Math.sign(actualChange));
+				expect(projection.y).to.be.closeTo(
+					actualChange > 0 ? fact.y + fact.height : zero,
+					1
+				);
+				expect(projection.height).to.be.lessThan(0);
+				expect(plan.height).to.be.lessThan(0);
+				expect(plan.x).to.be.closeTo(fact.x, 1);
+				expect(plan.x).to.be.closeTo(projection.x, 1);
+				expect(plan.width).to.be.closeTo(fact.width, 1);
+				expect(plan.width).to.be.closeTo(projection.width, 1);
+
+				const points = ["actual", "forecast"].map((seriesId) => ({
+					dataIndex: week,
+					seriesId,
+				}));
+				const tooltip = option.tooltip[0].formatter(points);
+				const sign = actualChange < 0 ? "" : "+";
+				expect(tooltip).to.include(
+					`Actual ${sign}${actualChange} pp (${dateLabel(priorSunday)} – ${dateLabel(
+						cutoff
+					)})`
+				);
+				expect(tooltip).to.include(
+					`Forecast +${forecastChange} pp (${dateLabel(cutoff)} – ${dateLabel(end)})`
+				);
+				expect(tooltip).to.include(`Weekly total +${actualChange + forecastChange} pp`);
+				expect(option.tooltip[0].formatter([points[1]])).not.to.include("Weekly total");
+			});
+		}
+	});
+
+	it("moves the reporting marker within a future week without moving the cutoff", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(host + " " + toggle).click();
+		let original, futureWeek;
+		cy.wait("@dynamics").then(({ response }) => {
+			original = response.body.message;
+			const monday = new Date(original.weekly.at(-1).start_date);
+			monday.setUTCDate(monday.getUTCDate() + 140);
+			futureWeek = monday.toISOString().slice(0, 10);
+		});
+
+		for (const offset of [2, 4]) {
+			let date;
+			cy.window().then(({ frappe }) => {
+				date = frappe.datetime.add_days(futureWeek, offset);
+				return changeDate("reporting_date", date);
+			});
+			cy.wait("@dynamics").then(({ response }) => {
+				const { cutoff, reporting_date, weekly, weekly_comparison } =
+					response.body.message;
+				expect(cutoff).to.eq(original.cutoff);
+				expect(reporting_date).to.eq(date);
+				expect(weekly).to.deep.eq(original.weekly);
+				expect(weekly_comparison.slice(0, -1)).to.deep.eq(original.weekly_comparison);
+				expect(weekly_comparison.at(-1).start_date).to.eq(futureWeek);
+			});
+			cy.wait("@tree");
+			withChart("weekly", (instance, option) => {
+				const { frappe } = instance.getDom().ownerDocument.defaultView;
+				const [marker] = option.series.find(({ id }) => id === "reporting-date").markLine
+					.data;
+				expect(marker).to.include({ name: "Reporting date", xAxis: futureWeek });
+				expect(marker.label.formatter).to.include(frappe.datetime.str_to_user(date));
+			});
+		}
+		chart("weekly").then(([element]) => {
+			const { echarts } = element.ownerDocument.defaultView;
+			echarts
+				.getInstanceByDom(element)
+				.dispatchAction({ type: "legendUnSelect", name: "Actual" });
+		});
+		withChart("weekly", (instance, option) => {
+			expect(option.legend[0].selected.Actual).to.eq(false);
+			const [marker] = option.series.find(({ id }) => id === "reporting-date").markLine.data;
+			const label = marker.label.formatter.replace("{b}", marker.name);
+			const display = instance.getZr().storage.getDisplayList();
+			expect(display.some(({ style }) => style?.text === label)).to.eq(true);
+		});
+
+		let early;
+		cy.window().then(({ frappe }) => {
+			early = frappe.datetime.add_days(original.weekly_comparison[0].start_date, -21);
+			return changeDate("reporting_date", early);
 		});
 		cy.wait("@dynamics");
 		cy.wait("@tree");
-		cy.then(() => changeDate("baseline_date", date));
-		cy.wait("@dynamics").then(({ response }) => {
-			const weeks = response.body.message.weekly_comparison;
-			reference = weeks.find(({ start_date, end_date }) => start_date <= date && date <= end_date);
-			expect(reference.forecast_from).to.eq(date);
-			expect(reference.forecast).to.be.above(0);
-			expect(weeks.some(({ start_date, forecast }) => start_date > date && forecast > 0)).to.eq(true);
-		});
-		withChart("category", (_instance, option) => {
-			palette = Object.fromEntries(option.series.map(({ id }, index) => [id, option.color[index]]));
-		});
 		withChart("weekly", (instance, option) => {
-			const series = Object.fromEntries(option.series.map((item) => [item.id, item]));
-			const { actual, planned, forecast, trend } = series;
-			expect(planned.itemStyle).to.deep.include({
-				color: "transparent",
-				borderColor: palette.planned,
-				borderType: "dashed",
-			});
-			expect(actual.itemStyle.color).to.eq(palette.actual);
-			expect(forecast.itemStyle.color).to.eq(palette.forecast);
-			expect(trend.lineStyle).to.deep.include({ color: palette.trend, type: "dotted" });
-			expect(trend.type).to.eq("line");
-			expect(planned.z).to.be.greaterThan(Math.max(actual.z, forecast.z));
-			expect(actual.markLine.data[0]).to.deep.include({
-				name: "Baseline date",
-				xAxis: reference.start_date,
-			});
-			const week = option.xAxis[0].data.indexOf(reference.start_date);
-			expect(forecast.data[week].value).to.eq(reference.forecast);
-			const rect = (key) => {
-				const index = option.series.findIndex(({ id }) => id === key);
-				return instance.getModel().getSeriesByIndex(index).getData().getItemLayout(week);
-			};
-			expect(rect("planned").x).to.be.closeTo(rect("actual").x, 1);
-			expect(rect("planned").x).to.be.closeTo(rect("forecast").x, 1);
-			expect(rect("planned").width).to.be.at.least(rect("forecast").width - 1);
+			expect(option.xAxis[0].data[0]).to.eq(early);
+			const [marker] = option.series.find(({ id }) => id === "reporting-date").markLine.data;
+			const text = marker.label.formatter.replace("{b}", marker.name);
+			const label = instance.getZr().storage.getDisplayList().find(({ style }) => style?.text === text);
+			expect(label, "marker label at the left edge").to.exist;
+			const bounds = label.getBoundingRect().clone();
+			const transform = label.getComputedTransform();
+			if (transform) bounds.applyTransform(transform);
+			expect(bounds.x).to.be.at.least(0);
+			expect(bounds.x + bounds.width).to.be.at.most(instance.getWidth());
 		});
 	});
 

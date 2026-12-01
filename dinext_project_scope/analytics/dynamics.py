@@ -80,7 +80,7 @@ def project_result_dynamics(
 		"category": category,
 		"responsible": data.result_responsible_chart(matching, responsibles, selected),
 		"weekly": weekly_progress(series["actual"], cutoff),
-		"weekly_comparison": weekly_comparison(series, cutoff, baseline),
+		"weekly_comparison": weekly_comparison(series, cutoff, reporting),
 	}
 
 
@@ -225,7 +225,7 @@ def weekly_progress(actual: list[ProgressPoint], cutoff: date) -> list[WeeklyPro
 
 
 def weekly_comparison(
-	series: DynamicsSeries, cutoff: date, baseline: date | None
+	series: DynamicsSeries, cutoff: date, reporting: date
 ) -> list[WeeklyComparisonPoint]:
 	"""Sample the same trajectories as Result dynamics at calendar week boundaries."""
 	if not any(series.values()):
@@ -242,7 +242,7 @@ def weekly_comparison(
 		forecast_span,
 		(trend[0][0], trend[-1][0]) if trend else None,
 	)
-	starts = {week_start(baseline)} if baseline else set()
+	starts = {week_start(reporting)}
 	for span in spans:
 		if span:
 			first, last = span
@@ -256,13 +256,10 @@ def weekly_comparison(
 		forecast_from = None
 		forecast_delta = None
 		if forecast_span and end >= cutoff and start <= forecast_span[1]:
-			if start <= cutoff:
-				forecast_from = baseline if baseline and start <= baseline <= end else previous
-				opening = sample_progress(actual, forecast_from, step=True) if forecast_from <= cutoff else None
-			else:
-				forecast_from = previous
-				opening = sample_progress(forecast, previous)
-			forecast_delta = progress_change(opening, sample_progress(forecast, end))
+			forecast_from = max(previous, cutoff)
+			forecast_delta = progress_change(
+				sample_progress(forecast, forecast_from), sample_progress(forecast, end)
+			)
 		weeks.append(
 			{
 				"start_date": str(start),
@@ -286,12 +283,12 @@ def changing_span(points: ProgressTimeline) -> tuple[date, date] | None:
 	return (changes[0][0], changes[-1][1]) if changes else None
 
 
-def sample_progress(points: ProgressTimeline, day: date, *, step: bool = False) -> float | None:
+def sample_progress(points: ProgressTimeline, day: date) -> float | None:
 	index = bisect_right(points, day, key=itemgetter(0))
 	if not index:
 		return None
 	before_day, before = points[index - 1]
-	if step or index == len(points) or day == before_day or before is None:
+	if index == len(points) or day == before_day or before is None:
 		return before
 	after_day, after = points[index]
 	if after is None:

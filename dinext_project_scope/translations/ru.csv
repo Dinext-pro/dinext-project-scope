@@ -568,6 +568,7 @@ Enter a valid progress date.,Укажите корректную дату про
 The baseline date must be on or before the reporting date.,Исходная дата должна быть не позднее отчётной.,
 Result dynamics,Динамика результатов,
 Weekly progress change,Прирост по неделям,
+Weekly total,Итого за неделю,
 No weekly progress comparison is available.,Нет данных для сравнения прогресса по неделям.,
 Filter results by scope,Фильтр результатов по объёму,
 By category,По категориям,

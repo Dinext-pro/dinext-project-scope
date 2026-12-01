@@ -1467,7 +1467,7 @@
 		};
 	}
 
-	function resultWeeklyOption(element, weeks, baseline, filename) {
+	function resultWeeklyOption(element, weeks, reporting, filename) {
 		const colors = chartColors();
 		const styles = resultProgressStyles(element);
 		const locale = frappe.boot.user?.language?.replaceAll("_", "-");
@@ -1478,29 +1478,29 @@
 		const dateLabel = (value) => frappe.datetime.str_to_user(value);
 		const unit = __("pp");
 		const period = (start, end) => `${dateLabel(start)} – ${dateLabel(end)}`;
-		const markedWeek = baseline && weeks.find(({ start_date, end_date }) =>
-			start_date <= baseline && baseline <= end_date
+		const delta = (value) => `${format.format(value)} ${unit}`;
+		const markedWeekIndex = weeks.findIndex(
+			({ start_date, end_date }) => start_date <= reporting && reporting <= end_date
 		);
-		const baselineMarker = markedWeek && resultDateMarkerOptions(
-			[
-				{
-					name: __("Baseline date"),
-					xAxis: markedWeek.start_date,
-					lineStyle: { type: "dotted" },
-					label: { formatter: `{b} · ${dateLabel(baseline)}` },
+		const markers = [];
+		if (markedWeekIndex >= 0) {
+			markers.push({
+				name: __("Reporting date"),
+				xAxis: weeks[markedWeekIndex].start_date,
+				label: {
+					align: markedWeekIndex < weeks.length / 2 ? "left" : "right",
+					formatter: `{b} · ${dateLabel(reporting)}`,
 				},
-			],
-			colors
-		);
-		// Keep the three bars in the same weekly position. The forecast stays visible
-		// beside the narrower fact when the two bars cover the same range.
-		const bar = (key, z, barWidth = "56%", barMaxWidth = 32) => ({
+			});
+		}
+		const stack = { stack: "weekly-progress", stackStrategy: "samesign" };
+		const bar = (key, z) => ({
 			id: key,
 			type: "bar",
 			name: styles[key].name,
 			z,
-			barWidth,
-			barMaxWidth,
+			barWidth: "56%",
+			barMaxWidth: 32,
 			barGap: "-100%",
 			itemStyle: { color: styles[key].color },
 			data: weeks.map((week) => ({ value: week[key] })),
@@ -1510,7 +1510,12 @@
 			animation: false,
 			aria: { enabled: true },
 			grid: { left: 62, right: 22, top: 36, bottom: 54 },
-			legend: { type: "scroll", bottom: 2, textStyle: { color: colors.text } },
+			legend: {
+				type: "scroll",
+				bottom: 2,
+				data: ["actual", "forecast", "planned", "trend"].map((key) => styles[key].name),
+				textStyle: { color: colors.text },
+			},
 			tooltip: {
 				trigger: "axis",
 				renderMode: "richText",
@@ -1519,17 +1524,23 @@
 					const week = weeks[points[0]?.dataIndex];
 					if (!week) return "";
 					const rows = [period(week.start_date, week.end_date)];
+					const shown = new Set();
 					for (const { seriesId } of points) {
 						const value = week[seriesId];
 						if (value == null) continue;
-						let label = `${styles[seriesId].name} ${format.format(value)} ${unit}`;
-						if (seriesId === "actual" && week.factEnd !== week.end_date) {
-							label += ` (${period(week.start_date, week.factEnd)})`;
+						shown.add(seriesId);
+						let label = `${styles[seriesId].name} ${delta(value)}`;
+						if (seriesId === "actual") {
+							const previous = frappe.datetime.add_days(week.start_date, -1);
+							label += ` (${period(previous, week.factEnd)})`;
 						}
 						if (seriesId === "forecast") {
 							label += ` (${period(week.forecast_from, week.end_date)})`;
 						}
 						rows.push(label);
+					}
+					if (shown.has("actual") && shown.has("forecast")) {
+						rows.push(`${__("Weekly total")} ${delta(week.actual + week.forecast)}`);
 					}
 					return rows.join("\n");
 				},
@@ -1544,12 +1555,16 @@
 			yAxis: {
 				type: "value",
 				splitNumber: 4,
-				axisLabel: { color: colors.muted, formatter: `{value} ${unit}`, hideOverlap: true },
+				axisLabel: {
+					color: colors.muted,
+					formatter: `{value} ${unit}`,
+					hideOverlap: true,
+				},
 				splitLine: { lineStyle: { color: colors.border } },
 			},
 			series: [
-				{ ...bar("actual", 3, "40%", 23), ...(baselineMarker && { markLine: baselineMarker }) },
-				bar("forecast", 2),
+				{ ...bar("actual", 3), ...stack },
+				{ ...bar("forecast", 2), ...stack },
 				{
 					...bar("planned", 4),
 					itemStyle: {
@@ -1567,8 +1582,20 @@
 					connectNulls: false,
 					showSymbol: weeks.filter(({ trend }) => trend != null).length === 1,
 					itemStyle: { color: styles.trend.color },
-					lineStyle: { color: styles.trend.color, type: styles.trend.lineType, width: 2 },
+					lineStyle: {
+						color: styles.trend.color,
+						type: styles.trend.lineType,
+						width: 2,
+					},
 					data: weeks.map(({ trend }) => trend),
+				},
+				{
+					id: "reporting-date",
+					type: "line",
+					silent: true,
+					tooltip: { show: false },
+					data: [],
+					markLine: resultDateMarkerOptions(markers, colors),
 				},
 			],
 		};
@@ -1812,8 +1839,8 @@
 			const { key, note, chart } = panel;
 			const group = data[key];
 			const context =
-				key === "weekly" ? [data.weekly_comparison] : [data.range, data.reporting_date];
-			const renderKey = JSON.stringify([group, data.baseline_date, context]);
+				key === "weekly" ? data.weekly_comparison : [data.range, data.baseline_date];
+			const renderKey = JSON.stringify([group, data.reporting_date, context]);
 			if (panel.rendered === renderKey) return;
 			panel.rendered = renderKey;
 			const through = key === "weekly" ? data.cutoff : data.reporting_date;
@@ -1837,7 +1864,7 @@
 				surface.registerChart(
 					chart,
 					weeks.length
-						? () => resultWeeklyOption(chart, weeks, data.baseline_date, filename)
+						? () => resultWeeklyOption(chart, weeks, data.reporting_date, filename)
 						: emptyChart
 				);
 				return;
