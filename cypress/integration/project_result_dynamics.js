@@ -638,13 +638,13 @@ describe("Project result dynamics", () => {
 			return calendarInView(fullscreen);
 		};
 
-		open("reporting_date", true).find('[data-action="today"]').click({ scrollBehavior: false });
+		const monthDays = ".datepicker.active .datepicker--cell-day:not(.-other-month-):not(.-disabled-)";
+		open("reporting_date", true).find('[data-action="prev"]').click({ scrollBehavior: false });
+		cy.get(monthDays).last().click({ scrollBehavior: false });
 		cy.wait("@tree").its("request.query.reporting_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
 		cy.wait("@dynamics").its("request.query.reporting_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
 		open("baseline_date", true).find('[data-action="prev"]').click({ scrollBehavior: false });
-		cy.get(".datepicker.active .datepicker--cell-day:not(.-other-month-):not(.-disabled-)")
-			.first()
-			.click({ scrollBehavior: false });
+		cy.get(monthDays).first().click({ scrollBehavior: false });
 		cy.wait("@tree").its("request.query.baseline_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
 		cy.wait("@dynamics").its("request.query.baseline_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
 		cy.get(host + ' .ag-header-cell[col-id="baseline_progress"]').should("exist");
