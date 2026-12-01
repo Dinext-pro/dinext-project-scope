@@ -597,13 +597,13 @@ describe("Project result dynamics", () => {
 	it("keeps both Frappe calendars usable over the charts in fullscreen and after exit", () => {
 		cy.viewport(1280, 600);
 		cy.login(fixture.actor, fixture.password);
-		simulateFullscreen();
 		cy.intercept("GET", treeApi).as("tree");
 		cy.intercept("GET", seriesApi).as("dynamics");
 		openResults(fixture.project);
 		cy.wait("@tree");
 		cy.get(host + " " + toggle).click();
 		cy.wait("@dynamics");
+		simulateFullscreen();
 		cy.get(host + ' button[title="Fullscreen"]').scrollIntoView().click();
 		cy.document().then((doc) => {
 			const shell = doc.fullscreenElement;
