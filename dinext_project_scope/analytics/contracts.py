@@ -171,6 +171,15 @@ class WeeklyProgressPoint(TypedDict):
 	delta: float | None
 
 
+class WeeklyComparisonPoint(TypedDict):
+	start_date: str
+	end_date: str
+	planned: float | None
+	forecast: float | None
+	forecast_from: str | None
+	trend: float | None
+
+
 class ProjectResultDynamicsResponse(TypedDict):
 	cutoff: str
 	reporting_date: str
@@ -179,6 +188,7 @@ class ProjectResultDynamicsResponse(TypedDict):
 	category: CategoryDynamics
 	responsible: ResponsibleDynamics
 	weekly: list[WeeklyProgressPoint]
+	weekly_comparison: list[WeeklyComparisonPoint]
 
 
 class ResponsibilityBadge(TypedDict):

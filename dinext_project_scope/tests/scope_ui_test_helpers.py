@@ -382,18 +382,19 @@ def create_report_fixture(run_id, weekly_history=0):
 	work.save()
 	baseline_date = add_days(getdate(), -8)
 	reporting_date = add_days(getdate(), -6)
-	history = [(peer.name, baseline_date, 20), (peer.name, reporting_date, 54)]
+	history = [(peer.name, baseline_date, 20, None), (peer.name, reporting_date, 54, None)]
 	if cint(weekly_history):
 		today = getdate()
 		monday = add_days(today, -today.weekday())
+		forecast_end = add_days(today, 14)
 		weekly_values = ((-36, (10, 20, 25)), (-29, (10, 20, 25)), (-22, (50, 40, 30)), (-15, (30, 30, 40)))
 		for offset, values in weekly_values:
 			day = add_days(monday, offset)
 			history.extend(
-				(row.name, day, progress)
+				(row.name, day, progress, forecast_end)
 				for row, progress in zip((result, peer, shared), values, strict=True)
 			)
-	for deliverable, day, progress in history:
+	for deliverable, day, progress, expected_end in history:
 		entry = frappe.get_doc(
 			doctype="Project Deliverable Log",
 			deliverable=deliverable,
@@ -402,6 +403,7 @@ def create_report_fixture(run_id, weekly_history=0):
 			event_type="Calculation",
 			event_key=f"scope-browser-{deliverable}-{day}",
 			progress=progress,
+			expected_end_date=expected_end,
 		)
 		entry.flags.in_deliverable_calculation = True
 		entry.insert()

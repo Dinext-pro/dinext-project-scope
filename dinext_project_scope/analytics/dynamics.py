@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
 from json import JSONDecodeError, loads
 from math import ceil
+from operator import itemgetter
+from typing import cast
 
 import frappe
 from frappe.utils import cint, getdate
@@ -15,10 +18,12 @@ from dinext_project_scope.analytics.contracts import (
 	ProgressPoint,
 	ProjectResultDynamicsResponse,
 	ReportFilterValue,
+	WeeklyComparisonPoint,
 	WeeklyProgressPoint,
 )
 
 TREND_HORIZON = 90
+ProgressTimeline = list[tuple[date, float | None]]
 
 
 @frappe.whitelist(methods=["GET"])
@@ -65,6 +70,7 @@ def project_result_dynamics(
 	category, time_range = series_for(
 		roots.values(), journal, expected_ends, reporting, baseline, cutoff, today
 	)
+	series = category["series"]
 	return {
 		"cutoff": str(cutoff),
 		"reporting_date": str(reporting),
@@ -72,7 +78,8 @@ def project_result_dynamics(
 		"range": [str(day) for day in time_range],
 		"category": category,
 		"responsible": data.result_responsible_chart(matching, responsibles, selected),
-		"weekly": weekly_progress(category["series"]["actual"], cutoff),
+		"weekly": weekly_progress(series["actual"], cutoff),
+		"weekly_comparison": weekly_comparison(series, time_range, cutoff, baseline),
 	}
 
 
@@ -215,6 +222,72 @@ def weekly_progress(actual: list[ProgressPoint], cutoff: date) -> list[WeeklyPro
 		previous = current
 		start = end + timedelta(days=1)
 	return weeks
+
+
+def weekly_comparison(
+	series: DynamicsSeries, time_range: tuple[date, date], cutoff: date, baseline: date | None
+) -> list[WeeklyComparisonPoint]:
+	"""Sample the same trajectories as Result dynamics at calendar week boundaries."""
+	if not any(series.values()):
+		return []
+	points = {
+		key: [(date.fromisoformat(cast(str, day)), cast(float | None, value)) for day, value in values]
+		for key, values in series.items()
+	}
+	actual, planned, forecast, trend = (points[key] for key in ("actual", "planned", "forecast", "trend"))
+	first, last = time_range
+	monday = first - timedelta(days=first.weekday())
+	weeks: list[WeeklyComparisonPoint] = []
+	for offset in range(0, (last - monday).days + 1, 7):
+		start = monday + timedelta(days=offset)
+		end = start + timedelta(days=min(6, (date.max - start).days))
+		previous = start - timedelta(days=1) if start > date.min else start
+		forecast_from = None
+		forecast_delta = None
+		if forecast and end >= cutoff and start <= forecast[-1][0]:
+			if start <= cutoff:
+				forecast_from = baseline if baseline and start <= baseline <= end else previous
+				opening = sample_progress(actual, forecast_from, step=True) if forecast_from <= cutoff else None
+			else:
+				forecast_from = previous
+				opening = sample_progress(forecast, previous)
+			forecast_delta = progress_change(opening, sample_progress(forecast, end))
+		weeks.append(
+			{
+				"start_date": str(start),
+				"end_date": str(end),
+				"planned": weekly_line_change(planned, previous, end),
+				"forecast": forecast_delta,
+				"forecast_from": str(forecast_from) if forecast_from else None,
+				"trend": weekly_line_change(trend, previous, end) if trend and start <= trend[-1][0] else None,
+			}
+		)
+	return weeks
+
+
+def sample_progress(points: ProgressTimeline, day: date, *, step: bool = False) -> float | None:
+	index = bisect_right(points, day, key=itemgetter(0))
+	if not index:
+		return None
+	before_day, before = points[index - 1]
+	if step or index == len(points) or day == before_day or before is None:
+		return before
+	after_day, after = points[index]
+	if after is None:
+		return None
+	return before + (after - before) * (day - before_day).days / (after_day - before_day).days
+
+
+def weekly_line_change(points: ProgressTimeline, previous: date, end: date) -> float | None:
+	if not points:
+		return None
+	return progress_change(
+		sample_progress(points, max(previous, points[0][0])), sample_progress(points, end)
+	)
+
+
+def progress_change(before: float | None, after: float | None) -> float | None:
+	return after - before if before is not None and after is not None else None
 
 
 def forecast_series(facts, expected_ends, reporting, cutoff):

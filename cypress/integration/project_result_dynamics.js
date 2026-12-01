@@ -36,6 +36,15 @@ function withChart(group, assertion) {
 	});
 }
 
+function changeDate(field, date) {
+	return cy.window().then(({ frappe }) =>
+		cy
+			.get(host + " input[data-fieldname=" + field + "]")
+			.invoke("val", frappe.datetime.str_to_user(date))
+			.trigger("change")
+	);
+}
+
 function clickTreemapTile(value) {
 	withChart("responsible", (_instance, option) => {
 		expect(option.series[0].type).to.eq("treemap");
@@ -549,14 +558,6 @@ describe("Project result dynamics", () => {
 		cy.wait("@tree");
 		cy.get(host + " " + toggle).click();
 		cy.wait("@dynamics");
-		const changeDate = (field, date) => {
-			cy.window().then(({ frappe }) =>
-				cy
-					.get(host + " input[data-fieldname=" + field + "]")
-					.invoke("val", frappe.datetime.str_to_user(date))
-					.trigger("change")
-			);
-		};
 		withChart("category", (_instance, option) => {
 			const actual = option.series.find(({ name }) => name === "Actual");
 			expect(actual.step).to.eq("end");
@@ -613,10 +614,12 @@ describe("Project result dynamics", () => {
 			expect(values.slice(0, 4)).to.deep.eq([null, 0, 30, -15]);
 			const zero = instance.getModel().getSeriesByIndex(0).getData().getItemLayout(1);
 			expect(Math.abs(zero.height), "unchanged week has zero-height bar").to.eq(0);
-			const tooltip = option.tooltip[0].formatter([{ dataIndex: 2 }]);
+			const tooltip = option.tooltip[0].formatter([{ dataIndex: 2, seriesId: "actual" }]);
 			expect(tooltip).to.match(/\d.*\s–\s.*\d/);
 			expect(tooltip).to.include("+30 pp");
-			expect(option.tooltip[0].formatter([{ dataIndex: 1 }])).to.include("\n0 pp");
+			expect(option.tooltip[0].formatter([{ dataIndex: 1, seriesId: "actual" }])).to.include(
+				"Actual 0 pp"
+			);
 		});
 		clickTreemapTile("Contact:" + fixture.contact);
 		cy.wait("@tree");
@@ -624,6 +627,64 @@ describe("Project result dynamics", () => {
 		withChart("weekly", (_instance, option) => {
 			const values = option.series[0].data.map(({ value }) => value);
 			expect(values.slice(0, 4)).to.deep.eq([null, 0, 5, 10]);
+		});
+	});
+
+	it("overlays the weekly plan and displays the baseline, forecast and dotted trend", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(host + " " + toggle).click();
+		let date;
+		let reference;
+		let palette;
+		cy.wait("@dynamics").then(({ response }) => {
+			const sunday = new Date(response.body.message.weekly[3].end_date);
+			sunday.setUTCDate(sunday.getUTCDate() - 1);
+			date = sunday.toISOString().slice(0, 10);
+			return changeDate("reporting_date", date);
+		});
+		cy.wait("@dynamics");
+		cy.wait("@tree");
+		cy.then(() => changeDate("baseline_date", date));
+		cy.wait("@dynamics").then(({ response }) => {
+			const weeks = response.body.message.weekly_comparison;
+			reference = weeks.find(({ start_date, end_date }) => start_date <= date && date <= end_date);
+			expect(reference.forecast_from).to.eq(date);
+			expect(reference.forecast).to.be.above(0);
+			expect(weeks.some(({ start_date, forecast }) => start_date > date && forecast > 0)).to.eq(true);
+		});
+		withChart("category", (_instance, option) => {
+			palette = Object.fromEntries(option.series.map(({ id }, index) => [id, option.color[index]]));
+		});
+		withChart("weekly", (instance, option) => {
+			const series = Object.fromEntries(option.series.map((item) => [item.id, item]));
+			const { actual, planned, forecast, trend } = series;
+			expect(planned.itemStyle).to.deep.include({
+				color: "transparent",
+				borderColor: palette.planned,
+				borderType: "dashed",
+			});
+			expect(actual.itemStyle.color).to.eq(palette.actual);
+			expect(forecast.itemStyle.color).to.eq(palette.forecast);
+			expect(trend.lineStyle).to.deep.include({ color: palette.trend, type: "dotted" });
+			expect(trend.type).to.eq("line");
+			expect(planned.z).to.be.greaterThan(Math.max(actual.z, forecast.z));
+			expect(actual.markLine.data[0]).to.deep.include({
+				name: "Baseline date",
+				xAxis: reference.start_date,
+			});
+			const week = option.xAxis[0].data.indexOf(reference.start_date);
+			expect(forecast.data[week].value).to.eq(reference.forecast);
+			const rect = (key) => {
+				const index = option.series.findIndex(({ id }) => id === key);
+				return instance.getModel().getSeriesByIndex(index).getData().getItemLayout(week);
+			};
+			expect(rect("planned").x).to.be.closeTo(rect("actual").x, 1);
+			expect(rect("planned").x).to.be.closeTo(rect("forecast").x, 1);
+			expect(rect("planned").width).to.be.at.least(rect("forecast").width - 1);
 		});
 	});
 

@@ -229,7 +229,6 @@
 	--scope-dynamics-forecast: #8246bf;
 	--scope-dynamics-actual: #087b60;
 	--scope-dynamics-trend: #a56b09;
-	--scope-weekly-decrease: #b23a48;
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	flex: 0 0 auto;
@@ -246,7 +245,6 @@
 	--scope-dynamics-forecast: #c090f4;
 	--scope-dynamics-actual: #63c8a1;
 	--scope-dynamics-trend: #edba56;
-	--scope-weekly-decrease: #f58b95;
 }
 
 .dinext-scope-dynamics-chart {
