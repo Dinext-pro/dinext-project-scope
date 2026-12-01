@@ -1498,7 +1498,6 @@
 					type: "bar",
 					name: __("Weekly progress change"),
 					barMaxWidth: 32,
-					barMinHeight: 2,
 					data: weeks.map(({ delta }) => ({
 						value: delta,
 						itemStyle: { color: delta < 0 ? decrease : increase },

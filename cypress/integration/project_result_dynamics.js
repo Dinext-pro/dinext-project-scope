@@ -601,26 +601,29 @@ describe("Project result dynamics", () => {
 		cy.wait("@tree");
 		cy.get(host + " " + toggle).click();
 		cy.wait("@dynamics").its("response.body.message.weekly").should((weeks) => {
-			expect(weeks.slice(0, 3).map(({ delta }) => delta)).to.deep.eq([null, 30, -15]);
+			expect(weeks.slice(0, 4).map(({ delta }) => delta)).to.deep.eq([null, 0, 30, -15]);
 		});
 		cy.get(widget + ' [data-dynamics-group="weekly"] .dinext-scope-heading').should(
 			"have.text",
 			"Weekly progress change"
 		);
-		withChart("weekly", (_instance, option) => {
+		withChart("weekly", (instance, option) => {
 			expect(option.series[0].type).to.eq("bar");
 			const values = option.series[0].data.map(({ value }) => value);
-			expect(values.slice(0, 3)).to.deep.eq([null, 30, -15]);
-			const tooltip = option.tooltip[0].formatter([{ dataIndex: 1 }]);
+			expect(values.slice(0, 4)).to.deep.eq([null, 0, 30, -15]);
+			const zero = instance.getModel().getSeriesByIndex(0).getData().getItemLayout(1);
+			expect(Math.abs(zero.height), "unchanged week has zero-height bar").to.eq(0);
+			const tooltip = option.tooltip[0].formatter([{ dataIndex: 2 }]);
 			expect(tooltip).to.match(/\d.*\s–\s.*\d/);
 			expect(tooltip).to.include("+30 pp");
+			expect(option.tooltip[0].formatter([{ dataIndex: 1 }])).to.include("\n0 pp");
 		});
 		clickTreemapTile("Contact:" + fixture.contact);
 		cy.wait("@tree");
 		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 1);
 		withChart("weekly", (_instance, option) => {
 			const values = option.series[0].data.map(({ value }) => value);
-			expect(values.slice(0, 3)).to.deep.eq([null, 5, 10]);
+			expect(values.slice(0, 4)).to.deep.eq([null, 0, 5, 10]);
 		});
 	});
 

@@ -386,7 +386,8 @@ def create_report_fixture(run_id, weekly_history=0):
 	if cint(weekly_history):
 		today = getdate()
 		monday = add_days(today, -today.weekday())
-		for offset, values in ((-29, (10, 20, 25)), (-22, (50, 40, 30)), (-15, (30, 30, 40))):
+		weekly_values = ((-36, (10, 20, 25)), (-29, (10, 20, 25)), (-22, (50, 40, 30)), (-15, (30, 30, 40)))
+		for offset, values in weekly_values:
 			day = add_days(monday, offset)
 			history.extend(
 				(row.name, day, progress)
