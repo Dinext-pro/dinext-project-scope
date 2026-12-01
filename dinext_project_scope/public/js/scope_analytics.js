@@ -1988,6 +1988,41 @@
 		}));
 	}
 
+	function positionProgressCalendar(control) {
+		const { datepicker } = control;
+		const popup = datepicker.$datepicker.get(0);
+		const input = control.$input.get(0);
+		const container = popup.parentElement;
+
+		datepicker.setPosition = () => {
+			const fullscreen = document.fullscreenElement?.contains(input);
+			if (fullscreen) {
+				window.DinextTable.adoptOverlay(popup, { anchor: input });
+			} else if (popup.parentElement !== container) {
+				container.append(popup);
+				popup.style.removeProperty("position");
+				popup.style.removeProperty("z-index");
+			}
+
+			const { clientWidth, clientHeight } = document.documentElement;
+			const { width, height } = popup.getBoundingClientRect();
+			const inputRect = input.getBoundingClientRect();
+			const gap = datepicker.opts.offset;
+			const spaceBelow = clientHeight - inputRect.bottom;
+			const above = spaceBelow < height + gap && inputRect.top > spaceBelow;
+			const alignRight = inputRect.left + width > clientWidth;
+			const position = `${above ? "top" : "bottom"} ${alignRight ? "right" : "left"}`;
+			if (datepicker.opts.position !== position) datepicker.update("position", position);
+
+			const x = alignRight ? inputRect.right - width : inputRect.left;
+			const y = above ? inputRect.top - height - gap : inputRect.bottom + gap;
+			// The regular Frappe container scrolls with the page. The fullscreen popup is fixed.
+			const origin = fullscreen ? { left: 0, top: 0 } : container.getBoundingClientRect();
+			popup.style.left = `${Math.max(0, Math.min(x, clientWidth - width)) - origin.left}px`;
+			popup.style.top = `${Math.max(0, Math.min(y, clientHeight - height)) - origin.top}px`;
+		};
+	}
+
 	function progressControls(surface, onChange) {
 		const element = node("div", "dinext-scope-progress-controls");
 		const controls = {};
@@ -2016,7 +2051,10 @@
 			});
 			control.set_input(initial);
 			control.$input.attr("aria-label", label);
-			if (icon) control.$input.attr("title", label);
+			if (icon) {
+				control.$input.attr("title", label);
+				positionProgressCalendar(control);
+			}
 			control.df.onchange = onChange;
 			controls[fieldname] = control;
 		}

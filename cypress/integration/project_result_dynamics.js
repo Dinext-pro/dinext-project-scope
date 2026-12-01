@@ -594,6 +594,71 @@ describe("Project result dynamics", () => {
 		cy.get("@dynamics.all").should("have.length", 3);
 	});
 
+	it("keeps both Frappe calendars usable over the charts in fullscreen and after exit", () => {
+		cy.viewport(1280, 600);
+		cy.login(fixture.actor, fixture.password);
+		simulateFullscreen();
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics");
+		cy.get(host + ' button[title="Fullscreen"]').scrollIntoView().click();
+		cy.document().then((doc) => {
+			const shell = doc.fullscreenElement;
+			expect(shell).to.exist;
+			// Cypress cannot invoke native fullscreen, so give the shell its viewport coordinates.
+			Object.assign(shell.style, { position: "fixed", inset: "0", zIndex: "1100" });
+		});
+
+		const input = (field) => cy.get(host + " input[data-fieldname=" + field + "]");
+		const open = (field, fullscreen) => {
+			input(field).click({ scrollBehavior: false });
+			return cy.get(".datepicker.active").should(([popup]) => {
+				const doc = popup.ownerDocument;
+				const view = doc.defaultView;
+				const rect = popup.getBoundingClientRect();
+				expect(rect.top).to.be.at.least(0);
+				expect(rect.bottom).to.be.at.most(view.innerHeight + 1);
+				expect(rect.left).to.be.at.least(0);
+				expect(rect.right).to.be.at.most(view.innerWidth + 1);
+				expect(popup.parentElement).to.eq(
+					fullscreen ? doc.fullscreenElement : doc.getElementById("datepickers-container")
+				);
+				for (const selector of ['[data-action="prev"]', '[data-action="today"]']) {
+					const action = popup.querySelector(selector);
+					const r = action.getBoundingClientRect();
+					expect(action.contains(doc.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))).to.eq(
+						true
+					);
+				}
+			});
+		};
+
+		open("reporting_date", true).find('[data-action="today"]').click({ scrollBehavior: false });
+		cy.wait("@tree").its("request.query.reporting_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
+		cy.wait("@dynamics").its("request.query.reporting_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
+		open("baseline_date", true).find('[data-action="prev"]').click({ scrollBehavior: false });
+		cy.get(".datepicker.active .datepicker--cell-day:not(.-other-month-):not(.-disabled-)")
+			.first()
+			.click({ scrollBehavior: false });
+		cy.wait("@tree").its("request.query.baseline_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
+		cy.wait("@dynamics").its("request.query.baseline_date").should("match", /^\d{4}-\d{2}-\d{2}$/);
+		cy.document().then((doc) => {
+			const shell = doc.fullscreenElement;
+			expect(shell).to.exist;
+			doc.exitFullscreen();
+			for (const property of ["position", "inset", "z-index"]) shell.style.removeProperty(property);
+		});
+		cy.get(widget).should("be.visible");
+		for (const field of ["reporting_date", "baseline_date"]) {
+			input(field).then(([el]) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+			open(field, false);
+			input(field).blur();
+		}
+	});
+
 	it("plots signed weekly changes for the same selection as the progress lines", () => {
 		cy.login(fixture.actor, fixture.password);
 		cy.intercept("GET", treeApi).as("tree");
