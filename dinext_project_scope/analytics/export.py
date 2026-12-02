@@ -144,7 +144,7 @@ def write_report_value(cell, row, column, legend):
 	if kind in {"progress", "result_progress"} and value is not None:
 		value = flt(value) / 100
 		cell.number_format = "0.##%"
-	if kind == "delta" and value is not None:
+	if kind in {"delta", "result_delta"} and value is not None:
 		cell.number_format = "+0.##;-0.##;0"
 		if color := DELTA_COLORS.get(row.get(f"{field}_direction")):
 			cell.font = Font(color=color, bold=True)

@@ -24,10 +24,18 @@ def describe_slots(structure):
 	return described
 
 
-def _metrics(show_plan: bool) -> list[ResultMatrixColumn]:
+def _metrics(show_plan: bool, show_baseline: bool) -> list[ResultMatrixColumn]:
 	progress_width = 86
 	date_width = 104
 	fields = [("status", _("Status"), "status", 112)]
+	if show_baseline:
+		fields.extend([
+			("baseline_progress", _("Baseline progress"), "result_progress", progress_width),
+			("baseline_delta", _("Δ from baseline"), "result_delta", 76),
+		])
+	fields.append(
+		("progress", _("Actual progress", context="Dinext.ProjectScope.Comparison"), "result_progress", progress_width)
+	)
 	if show_plan:
 		fields.append((
 			"planned_progress",
@@ -35,10 +43,7 @@ def _metrics(show_plan: bool) -> list[ResultMatrixColumn]:
 			"result_progress",
 			progress_width,
 		))
-	fields.extend([
-		("progress", _("Actual progress", context="Dinext.ProjectScope.Comparison"), "result_progress", progress_width),
-		("assignment", _("Assignment"), "result_assignment", 100),
-	])
+	fields.append(("assignment", _("Assignment"), "result_assignment", 100))
 	if show_plan:
 		fields.append((
 			"planned_end_date", _("Planned end", context="Dinext.ProjectScope.Dates"), "plan_date", date_width
@@ -58,7 +63,9 @@ def _values(row: ResultRow) -> ResultRow:
 	}
 
 
-def build(rows: list[ResultRow], show_plan: bool) -> tuple[list[ResultMatrixColumn], list[ResultRow]]:
+def build(
+	rows: list[ResultRow], show_plan: bool, *, show_baseline: bool = False
+) -> tuple[list[ResultMatrixColumn], list[ResultRow]]:
 	groups: dict[str, dict[str, ResultElementGroup]] = defaultdict(dict)
 	transposed = []
 
@@ -79,7 +86,7 @@ def build(rows: list[ResultRow], show_plan: bool) -> tuple[list[ResultMatrixColu
 		collect(row.get("children", ()), "", elements)
 		transposed.append({**_values(row), "elements": elements})
 
-	metrics = _metrics(show_plan)
+	metrics = _metrics(show_plan, show_baseline)
 	columns: list[ResultMatrixColumn] = [
 		{"fieldname": "label", "label": _("Deliverable"), "kind": "label", "width": 285, "pinned": "left"},
 		metrics[0],

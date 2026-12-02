@@ -920,7 +920,9 @@ def project_results(
 		"progress": root_progress(deliverables, structure),
 	}
 	if include_matrix:
-		response["matrix_columns"], response["rows"] = result_matrix.build(response["rows"], show_plan)
+		response["matrix_columns"], response["rows"] = result_matrix.build(
+			response["rows"], show_plan, show_baseline=baseline is not None
+		)
 	return response
 
 

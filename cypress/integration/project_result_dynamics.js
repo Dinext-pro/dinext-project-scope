@@ -324,6 +324,79 @@ describe("Project result dynamics", () => {
 		);
 	});
 
+	it("compares the reporting and baseline dates in transposed result and work columns", () => {
+		cy.viewport(1650, 820);
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept(
+			"GET",
+			"**/api/method/dinext_project_scope.analytics.export.download_project_results?*"
+		).as("resultsExcel");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		simulateFullscreen();
+		cy.get(host + ' button[title="Fullscreen"]').scrollIntoView().click();
+		cy.document().then((doc) => {
+			Object.assign(doc.fullscreenElement.style, { position: "fixed", inset: "0", zIndex: "1100" });
+		});
+		cy.get(transpose).click();
+		cy.wait("@tree");
+		changeDate("reporting_date", fixture.reporting_date);
+		cy.wait("@tree");
+		changeDate("baseline_date", fixture.baseline_date);
+
+		const group = "/Shared%20work:1";
+		const task = group + "/Work%20task:1";
+		const cell = (field) => host + ' .ag-cell[col-id="' + field + '"]';
+		const progress = (field, value) =>
+			cy.get(cell(field) + ' .progress[role="progressbar"][aria-valuenow="' + value + '"]');
+		const delta = (field, direction) =>
+			cy.get(cell(field) + ' .dinext-scope-result-delta[data-direction="' + direction + '"]');
+		const horizontal = host + " .ag-body-horizontal-scroll-viewport";
+
+		cy.wait("@tree").then(({ request, response }) => {
+			expect(request.query.reporting_date).to.eq(fixture.reporting_date);
+			expect(request.query.baseline_date).to.eq(fixture.baseline_date);
+			const { matrix_columns, rows } = response.body.message;
+			const comparison = ["baseline_progress", "baseline_delta", "progress"];
+			for (const element of [undefined, group, task]) {
+				expect(
+					matrix_columns
+						.filter(({ element_id, fieldname }) =>
+							element_id === element && comparison.includes(fieldname)
+						)
+						.map(({ fieldname }) => fieldname)
+				).to.deep.eq(comparison);
+			}
+			const peer = rows.find(({ label }) => label === fixture.title + " peer");
+			expect(peer).to.include({ baseline_progress: 20, progress: 54, baseline_delta: 34 });
+		});
+		progress("baseline_progress", 20).should("be.visible");
+		progress("progress", 54).should("be.visible");
+		delta("baseline_delta", "up").should("contain.text", "34 pp");
+		cy.get(horizontal).scrollTo("right", { ensureScrollable: false });
+		progress(group + "/baseline_progress", 40).should("be.visible");
+		progress(group + "/progress", 40).should("be.visible");
+		delta(group + "/baseline_delta", "flat").should("contain.text", "0 pp");
+		cy.get(host + ' .ag-header-cell[col-id="' + task + '/baseline_delta"]').should("be.visible");
+
+		cy.get(host + ' button[title="Export XLSX"]').click();
+		cy.wait("@resultsExcel").then(({ request, response }) => {
+			expect(request.query).to.include({
+				reporting_date: fixture.reporting_date,
+				baseline_date: fixture.baseline_date,
+				transposed: "1",
+			});
+			expect(response.statusCode).to.eq(200);
+		});
+		cy.get(host + ' input[data-fieldname="baseline_date"]').invoke("val", "").trigger("change");
+		cy.wait("@tree").its("response.body.message.matrix_columns").should((columns) => {
+			expect(columns.some(({ fieldname }) => fieldname.startsWith("baseline_"))).to.eq(false);
+		});
+		cy.get(host + ' .ag-header-cell[col-id$="baseline_progress"]').should("not.exist");
+		cy.get(host + " .dinext-table--fullscreen").should("exist");
+	});
+
 	it("shows all four filters and applies a treemap tile without loading dynamics", () => {
 		cy.login(fixture.actor, fixture.password);
 		cy.intercept("GET", treeApi).as("tree");

@@ -164,12 +164,19 @@ class TestScopeAnalytics(TestCase):
 			patch.object(data, "work_assignees", return_value={("Task", "work"): [person]}),
 			patch.object(data, "getdate", side_effect=lambda value=None: value or today),
 			patch.object(data, "result_progress_history", return_value={
-				("Task", "work"): [(date(2026, 11, 15), 72)],
+				(data.DELIVERABLE, "root"): [(date(2026, 11, 12), 18), (date(2026, 11, 15), 54)],
+				(data.DELIVERABLE, "nested"): [(date(2026, 11, 12), 25), (date(2026, 11, 15), 31)],
+				("Task", "work"): [(date(2026, 11, 12), 90), (date(2026, 11, 15), 72)],
 			}),
 		):
 			unfiltered = data.project_results("project", show_plan=1, transposed=1)
 			view = data.project_results(
-				"project", {"category": "Integration"}, reporting_date="2026-11-15", show_plan=1, transposed=1
+				"project",
+				{"category": "Integration"},
+				reporting_date="2026-11-15",
+				baseline_date="2026-11-12",
+				show_plan=1,
+				transposed=1,
 			)
 
 		def group_ids(response):
@@ -181,6 +188,7 @@ class TestScopeAnalytics(TestCase):
 
 		initial_groups = group_ids(unfiltered)
 		self.assertEqual(set(initial_groups), {"Installation", "Validation", "Preparation"})
+		self.assertFalse(any(column["fieldname"].startswith("baseline_") for column in unfiltered["matrix_columns"]))
 		initial_rows = {row["document"]: row for row in unfiltered["rows"]}
 		preparation = initial_groups["Preparation"]
 		self.assertEqual(initial_rows["root"]["elements"][preparation]["progress"], 0)
@@ -207,6 +215,36 @@ class TestScopeAnalytics(TestCase):
 		self.assertEqual((work["progress"], work["planned_progress"]), (72, 50))
 		self.assertEqual(work["assignment"], [person])
 		self.assertEqual(work["end_date"], date(2026, 11, 14))
+		self.assertEqual(
+			[
+				(row["baseline_progress"], row["progress"], row["baseline_delta"], row["baseline_delta_direction"])
+				for row in (rows["root"], elements["nested"], work)
+			],
+			[(18, 54, 36, "up"), (25, 31, 6, "up"), (90, 72, -18, "down")],
+		)
+		self.assertIsNone(rows["peer"]["baseline_progress"])
+		self.assertIsNone(rows["peer"]["baseline_delta"])
+
+		comparison_fields = ["baseline_progress", "baseline_delta", "progress", "planned_progress"]
+		columns = view["matrix_columns"]
+		positions = {(column.get("element_id"), column["fieldname"]): i for i, column in enumerate(columns, 1)}
+		for element in (None, *root, *peer):
+			self.assertEqual(
+				[
+					column["fieldname"]
+					for column in columns
+					if column.get("element_id") == element and column["fieldname"] in comparison_fields
+				],
+				comparison_fields,
+			)
+		work_id = next(key for key, element in root.items() if element["document"] == "work")
+		sheet = load_workbook(BytesIO(export.make_workbook("Results", columns, view["rows"]))).active
+		excel_row = next(row[0].row for row in sheet.iter_rows(min_row=4) if row[0].value == "Warehouse")
+		baseline_cell = sheet.cell(excel_row, positions[work_id, "baseline_progress"])
+		delta_cell = sheet.cell(excel_row, positions[work_id, "baseline_delta"])
+		self.assertEqual((baseline_cell.value, baseline_cell.number_format), (0.9, "0.##%"))
+		self.assertEqual((delta_cell.value, delta_cell.number_format), (-18, "+0.##;-0.##;0"))
+		self.assertEqual(delta_cell.font.color.rgb, "FFA32734")
 
 	@patch.object(export, "_", lambda string, **_: string)
 	def test_result_exports_share_nested_headers_and_hide_the_plan_when_unchecked(self):
