@@ -230,7 +230,7 @@ describe("Project scope charts", () => {
 			.invoke("attr", "aria-colcount")
 			.then((count) => {
 				cy.get(control("show_plan")).check();
-				cy.get(grid).should("have.attr", "aria-colcount", String(Number(count) + 2));
+				cy.get(grid).should("have.attr", "aria-colcount", String(Number(count) + 3));
 			});
 		cy.get(`${resultHost} .ag-body-horizontal-scroll-viewport`).scrollTo(330, 0, {
 			ensureScrollable: false,

@@ -119,9 +119,12 @@
 }
 
 .dinext-scope-results-table .ag-header-cell-label,
-.dinext-scope-results-table .ag-header-group-cell-label,
 .dinext-scope-results-table .ag-cell:not([col-id="label"]) > .ag-cell-wrapper {
 	justify-content: center;
+}
+
+.dinext-scope-results-table .ag-header-group-cell-label {
+	justify-content: flex-start;
 }
 
 .dinext-scope-results-table .ag-cell:not([col-id="label"]),

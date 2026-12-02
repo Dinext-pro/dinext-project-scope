@@ -141,6 +141,9 @@ describe("Project result dynamics", () => {
 		rowLink(fixture.title + " shared component").should("exist");
 		simulateFullscreen();
 		cy.get(host + ' button[title="Fullscreen"]').scrollIntoView().click();
+		cy.document().then((doc) => {
+			Object.assign(doc.fullscreenElement.style, { position: "fixed", inset: "0", zIndex: "1100" });
+		});
 		cy.get(transpose).should("have.attr", "aria-pressed", "false").click();
 		cy.wait("@tree").then(({ response }) => {
 			const { matrix_columns, rows } = response.body.message;
@@ -154,11 +157,16 @@ describe("Project result dynamics", () => {
 			expect(groups).to.deep.include(["Shared work", "Work task"]);
 		});
 		cy.get(transpose).should("have.attr", "aria-pressed", "true");
-		cy.get(host + ' .ag-pinned-left-cols-container [col-id="label"]').should("have.length", 2);
+		cy.get(host + " .dinext-table-tree-toggle").should("not.exist");
 		rowLink(fixture.title + " shared component").should("not.exist");
-		cy.get(host).contains(".ag-header-group-text", exact("Shared work")).should("be.visible");
 		cy.get(host + ' [col-id="status"] .dinext-scope-badge').should("exist");
 		cy.get(host + ' [col-id="assignment"] .avatar').should("exist");
+		const scrollbar = host + " .ag-body-horizontal-scroll-viewport";
+		cy.get(scrollbar).scrollTo("right");
+		cy.get(host).contains(".ag-header-group-text", exact("Shared work")).should("be.visible");
+		cy.get(host).contains(".ag-header-group-text", exact("Work task")).should("be.visible");
+		cy.get(host + ' .ag-pinned-left-cols-container [col-id="label"]').should("have.length", 2);
+		cy.get(scrollbar).scrollTo("left");
 		changeDate("reporting_date", fixture.reporting_date);
 		cy.wait("@tree").its("request.query.reporting_date").should("eq", fixture.reporting_date);
 		cy.get(host).contains('.ag-cell[col-id="progress"]', exact("54%")).should("be.visible");

@@ -625,7 +625,7 @@
 		};
 	}
 
-	function tableColumns(columns, resultTree) {
+	function tableColumns(columns, { resultTree, transposed }) {
 		const groups = new Map();
 		const result = [];
 		for (const column of columns) {
@@ -681,8 +681,13 @@
 					"dinext-scope-result-filter-cell": ({ data }) => isResultRow(data),
 				};
 			}
-			if (column.kind === "label") item.render = cellRenderer(column, resultTree);
-			else item.cellRenderer = cellRenderer(column);
+			const render = cellRenderer(column, resultTree);
+			if (column.kind === "label" && !transposed) {
+				item.render = render;
+			} else {
+				item.cellRenderer = render;
+				if (column.kind === "label") item.tree = false;
+			}
 			if (column.kind === "trace_state") {
 				item.cellClassRules = Object.fromEntries(
 					tones.map((tone) => [
@@ -732,7 +737,7 @@
 
 	async function drawGrid(surface, container, columns, rows, options = {}) {
 		if (!surface.active()) return;
-		const definitions = tableColumns(columns, options.resultTree);
+		const definitions = tableColumns(columns, options);
 		const columnKey = options.resultTree && JSON.stringify(columns.map(columnField));
 		if ((options.resultTree || options.responsibilityMatrix) && surface.table) {
 			const table = surface.table;
@@ -792,7 +797,7 @@
 		const grid = node("div", "dinext-scope-grid-target");
 		container.append(grid);
 		const pendingFilters = new Map();
-		const filterKey = (row, field) => JSON.stringify([row._rowId, field]);
+		const filterKey = (row, field) => JSON.stringify([row._rowId ?? row.id, field]);
 		const layout = { height: "auto", minHeight: 76, maxHeight: "min(65vh, 660px)" };
 		const table = await window.DinextTable.create({
 			container: grid,
@@ -2460,7 +2465,7 @@
 				table,
 				result.matrix_columns || resultColumns(table, result.rows, result.comparison),
 				result.rows,
-				tableOptions
+				{ ...tableOptions, transposed: Boolean(result.matrix_columns) }
 			);
 			if (surface.active() && request === revision) appliedQuery = query;
 		}
