@@ -31,7 +31,7 @@ def _metrics(show_plan: bool, show_baseline: bool) -> list[ResultMatrixColumn]:
 	if show_baseline:
 		fields.extend([
 			("baseline_progress", _("Baseline progress"), "result_progress", progress_width),
-			("baseline_delta", _("Δ from baseline"), "result_delta", 76),
+			("baseline_delta", _("Δ from baseline"), "result_delta", 84),
 		])
 	fields.append(
 		("progress", _("Actual progress", context="Dinext.ProjectScope.Comparison"), "result_progress", progress_width)

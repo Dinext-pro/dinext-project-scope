@@ -140,6 +140,10 @@
 	padding-inline: 6px;
 }
 
+.dinext-scope-results-table :is(.ag-header-cell, .ag-cell).dinext-scope-result-compact-column[col-id$="_delta"] {
+	padding-inline: 2px;
+}
+
 .dinext-scope-results-table .dinext-scope-link,
 .dinext-scope-result-filter-cell {
 	cursor: pointer;

@@ -638,7 +638,9 @@
 			};
 			if (
 				transposed &&
-				["status", "result_progress", "result_assignment", "plan_date", "date"].includes(column.kind)
+				["status", "result_progress", "result_delta", "result_assignment", "plan_date", "date"].includes(
+					column.kind
+				)
 			) {
 				item.headerClass = "dinext-scope-result-compact-column";
 				item.cellClass = "dinext-scope-result-compact-column";
