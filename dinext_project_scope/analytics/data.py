@@ -10,6 +10,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate
 
 from dinext_project_scope import deliverable_structure as work_structure
+from dinext_project_scope.analytics import result_matrix
 from dinext_project_scope.analytics.contracts import (
 	DeliverableProgressResponse,
 	DistributionItem,
@@ -378,10 +379,12 @@ class StructureTree:
 		row_id = row_id or f"result-{quote(name, safe='')}"
 		self.encountered.add(name)
 		ancestors = ancestors | {name}
-		children = [
-			self.slot(slot, f"{row_id}/work-{quote(str(slot.get('name') or index), safe='')}", ancestors)
-			for index, slot in enumerate(self.structure.get(name, ()), start=1)
-		]
+		children = []
+		for index, slot in enumerate(self.structure.get(name, ()), start=1):
+			child = self.slot(slot, f"{row_id}/work-{quote(str(slot.get('name') or index), safe='')}", ancestors)
+			if description := slot.get("structure_slot"):
+				child["structure_slot"] = description
+			children.append(child)
 		responsibles = self.responsibles.get(name, {})
 		return {
 			**row,
@@ -851,13 +854,15 @@ def project_results(
 	reporting_date: str | None = None,
 	baseline_date: str | None = None,
 	show_plan: int | str | bool = 0,
+	transposed: int | str | bool = 0,
 ) -> ProjectResultsResponse:
-	"""Return the readable results tree and chart counts for the requested project."""
+	"""Return the readable results, in the requested layout, and their chart counts."""
 	filters = normalize_result_filters(filters)
 	projects = project_ids(project, required=True)
 	today = getdate()
 	reporting, baseline = result_progress_dates(reporting_date, baseline_date, today)
 	show_plan = bool(cint(show_plan))
+	include_matrix = bool(cint(transposed))
 	deliverables = get_deliverables(projects)
 	type_names = sorted(
 		{row["deliverable_type"] for row in deliverables.values() if row.get("deliverable_type")}
@@ -872,6 +877,8 @@ def project_results(
 		row["deliverable_type_icon"] = deliverable_type.get("icon") or None
 		row["deliverable_type_color"] = deliverable_type.get("color") or None
 	structure = load_structure(deliverables)
+	if include_matrix:
+		structure = result_matrix.describe_slots(structure)
 	codes = result_tree_responsibilities()
 	responsibles = result_tree_responsibles(load_assignments(deliverables), codes) if codes else {}
 	tasks = available_tasks(project, structure)
@@ -897,7 +904,7 @@ def project_results(
 			deliverables, {**filters, "scope_items": []}, today, responsibles=responsibles
 		)
 		scope_groups = result_scope_groups(scope_items, scope_links, candidates, filters.get("scope_items", ()))
-	return {
+	response: ProjectResultsResponse = {
 		"rows": cast(list[ResultRow], rows),
 		"comparison": {
 			"reporting_date": str(reporting),
@@ -912,6 +919,9 @@ def project_results(
 		),
 		"progress": root_progress(deliverables, structure),
 	}
+	if include_matrix:
+		response["matrix_columns"], response["rows"] = result_matrix.build(response["rows"], show_plan)
+	return response
 
 
 @frappe.whitelist(methods=["GET"])

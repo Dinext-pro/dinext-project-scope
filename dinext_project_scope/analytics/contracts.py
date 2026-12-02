@@ -62,6 +62,27 @@ class Participant(TypedDict):
 	image: NotRequired[str | None]
 
 
+class ResultElementSlot(TypedDict):
+	name: str
+	position: int
+	occurrence: int
+
+
+class ResultElementGroup(TypedDict):
+	id: str
+	label: str
+
+
+class ResultMatrixColumn(TypedDict):
+	fieldname: str
+	label: str
+	kind: str | None
+	width: int
+	pinned: NotRequired[str]
+	group_path: NotRequired[list[ResultElementGroup]]
+	element_id: NotRequired[str]
+
+
 class ResultRow(TypedDict):
 	id: str
 	label: str
@@ -78,6 +99,8 @@ class ResultRow(TypedDict):
 	assignment: NotRequired[list[Participant]]
 	accountable: NotRequired[list[Participant]]
 	children: NotRequired[list[ResultRow]]
+	structure_slot: NotRequired[ResultElementSlot]
+	elements: NotRequired[dict[str, ResultRow]]
 	context_only: NotRequired[bool]
 	is_other: NotRequired[bool]
 	slot_label: NotRequired[str | None]
@@ -88,6 +111,7 @@ class ResultRow(TypedDict):
 	planned_end_date: NotRequired[date | str | None]
 	expected_end_date: NotRequired[date | str | None]
 	actual_end_date: NotRequired[date | datetime | str | None]
+	end_date: NotRequired[date | datetime | str | None]
 	progress: NotRequired[float | None]
 	planned_progress: NotRequired[float | None]
 	baseline_progress: NotRequired[float | None]
@@ -136,6 +160,7 @@ class ResponsibleDynamics(TypedDict):
 
 class ProjectResultsResponse(TypedDict):
 	rows: list[ResultRow]
+	matrix_columns: NotRequired[list[ResultMatrixColumn]]
 	comparison: ResultComparison
 	counts: dict[str, list[DistributionItem]]
 	options: dict[str, list[DistributionItem]]

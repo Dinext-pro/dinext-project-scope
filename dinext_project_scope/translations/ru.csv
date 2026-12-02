@@ -560,6 +560,10 @@ Reporting date,Отчётная дата,
 Baseline date,Исходная дата,
 Baseline progress,Прогресс исходный,
 Planned progress,Прогресс план,Dinext.ProjectScope.Comparison
+Actual progress,Прогресс факт,Dinext.ProjectScope.Comparison
+Actual / expected end,Факт / прогноз завершения,Dinext.ProjectScope.Dates
+Transpose results,Транспонировать результаты,
+Structure element,Элемент структуры,
 Δ from baseline,Δ от исх.,
 Δ from plan,Δ от плана,
 pp,п.п.,

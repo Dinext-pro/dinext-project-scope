@@ -95,7 +95,7 @@ class TestScopeAnalytics(TestCase):
 			filters = '{"responsible":"User:member"}'
 			export.download_project_results("Project", filters, "2026-11-15", "2026-11-12", 1)
 		permission.assert_called_once_with(data.DELIVERABLE, "export", throw=True)
-		payload.assert_called_once_with("Project", filters, "2026-11-15", "2026-11-12", 1)
+		payload.assert_called_once_with("Project", filters, "2026-11-15", "2026-11-12", 1, transposed=0)
 		name, extension, content = delivery.call_args.args
 		self.assertEqual((name, extension), ("project-results", "xlsx"))
 		sheet = load_workbook(BytesIO(content)).active
@@ -109,6 +109,125 @@ class TestScopeAnalytics(TestCase):
 		self.assertEqual(sheet.cell(2, headers["Δ from plan"]).value, 4)
 		self.assertEqual(sheet["A3"].data_type, "s")
 		self.assertEqual(sheet.row_dimensions[3].outlineLevel, 1)
+		self.assertIn("Planned end", headers)
+
+	def test_transposed_results_keep_the_filtered_roots_and_named_element_paths(self):
+		today = date(2026, 11, 20)
+		person = {"doctype": "User", "name": "member", "label": "Team member", "image": "/files/photo.png"}
+		deliverables = {
+			"root": {"title": "Warehouse", "status": "In Progress"},
+			"peer": {"title": "Packing"},
+			"nested": {"title": "Customer integration", "category": "Integration",
+				"expected_end_date": date(2026, 11, 26)},
+			"separate": {"title": "Training"},
+		}
+
+		def slot(label, kind, target=None, optional=0):
+			return {"element_name": label, "element_type": kind, "element": target, "is_optional": optional}
+
+		structure = {
+			"root": [slot("Installation", data.DELIVERABLE, "nested"), slot("Installation", "Task", optional=1)],
+			"peer": [slot("Installation", "Task", optional=1), slot("Installation", data.DELIVERABLE, "nested")],
+			"nested": [slot("Validation", "Task", "work")],
+		}
+		tasks = {
+			"work": {
+				"subject": "Verify the integration",
+				"status": "Completed",
+				"custom_planned_start_date": date(2026, 11, 10),
+				"custom_planned_end_date": date(2026, 11, 20),
+				"completed_on": date(2026, 11, 14),
+				"exp_end_date": date(2026, 11, 18),
+			},
+			"subtask": {"subject": "Scan item", "parent_task": "work"},
+		}
+		with (
+			patch.object(data, "project_ids", return_value=["project"]),
+			patch.object(data, "get_deliverables", return_value=deliverables),
+			patch.object(data, "load_structure", return_value=structure),
+			patch.object(data, "load_result_scopes", return_value=({}, {})),
+			patch.object(data, "result_tree_responsibilities", return_value=[]),
+			patch.object(data, "available_tasks", return_value=tasks),
+			patch.object(data, "work_assignees", return_value={("Task", "work"): [person]}),
+			patch.object(data, "getdate", side_effect=lambda value=None: value or today),
+			patch.object(data, "result_progress_history", return_value={
+				("Task", "work"): [(date(2026, 11, 15), 72)],
+			}),
+		):
+			view = data.project_results(
+				"project", {"category": "Integration"}, reporting_date="2026-11-15", show_plan=1, transposed=1
+			)
+
+		rows = {row["document"]: row for row in view["rows"]}
+		self.assertEqual(set(rows), {"root", "peer"})
+		self.assertTrue(all(row["context_only"] and "children" not in row for row in rows.values()))
+		root, peer = rows["root"]["elements"], rows["peer"]["elements"]
+		self.assertEqual(len(root), 2)
+		self.assertEqual(len(peer), 2)
+		self.assertFalse(root.keys() & peer.keys())
+		paths = {
+			tuple(group["label"] for group in column["group_path"])
+			for column in view["matrix_columns"]
+			if column.get("group_path")
+		}
+		self.assertEqual(paths, {("Installation",), ("Installation", "Validation")})
+		elements = {row["document"]: row for row in root.values()}
+		self.assertEqual(elements["nested"]["end_date"], date(2026, 11, 26))
+		work = elements["work"]
+		self.assertEqual((work["status"], work["status_tone"]), ("Completed", "green"))
+		self.assertEqual((work["progress"], work["planned_progress"]), (72, 50))
+		self.assertEqual(work["assignment"], [person])
+		self.assertEqual(work["end_date"], date(2026, 11, 14))
+
+	@patch.object(export, "_", lambda string, **_: string)
+	def test_result_exports_share_nested_headers_and_hide_the_plan_when_unchecked(self):
+		stage = {"id": "stage", "label": "Installation"}
+		check = {"id": "stage/check", "label": "Validation"}
+		columns = [
+			reports.column("label", "Deliverable"),
+			reports.column("status", "Status", kind="status") | {"group_path": [stage], "element_id": "stage"},
+			reports.column("progress", "Actual progress", kind="progress")
+			| {"group_path": [stage, check], "element_id": "stage/check"},
+			reports.column("end_date", "Actual / expected end", kind="date")
+			| {"group_path": [stage, check], "element_id": "stage/check"},
+		]
+		row = {
+			"label": "Warehouse",
+			"elements": {
+				"stage": {"status": "Completed", "status_tone": "green"},
+				"stage/check": {"progress": 53, "end_date": date(2026, 11, 25)},
+			},
+		}
+		with (
+			patch.object(export.frappe, "has_permission") as permission,
+			patch.object(data, "project_results", return_value={
+				"comparison": {"show_plan": False, "baseline_date": None},
+				"matrix_columns": columns,
+				"rows": [row],
+			}) as payload,
+			patch.object(export, "provide_binary_file") as delivery,
+		):
+			export.download_project_results("Warehouse", transposed=1)
+			payload.assert_called_once()
+			self.assertEqual(payload.call_args.kwargs["transposed"], 1)
+			permission.assert_called_once_with(data.DELIVERABLE, "export", throw=True)
+			name, extension, content = delivery.call_args.args
+			self.assertEqual((name, extension), ("project-results-transposed", "xlsx"))
+			sheet = load_workbook(BytesIO(content)).active
+			self.assertEqual(set(map(str, sheet.merged_cells.ranges)), {"A1:A3", "B1:D1", "B2:B3", "C2:D2"})
+			self.assertEqual([sheet["B1"].value, sheet["C2"].value], ["Installation", "Validation"])
+			self.assertEqual([cell.value for cell in sheet[4]], ["Warehouse", "Completed", 0.53, datetime(2026, 11, 25)])
+			self.assertEqual(sheet["B4"].fill.fgColor.rgb, "FFCFEBD6")
+			self.assertEqual(sheet["C4"].number_format, "0.##%")
+			self.assertEqual(sheet.freeze_panes, "B4")
+
+			payload.return_value.pop("matrix_columns")
+			export.download_project_results("Warehouse")
+			ordinary = load_workbook(BytesIO(delivery.call_args.args[2])).active
+			ordinary_labels = [cell.value for cell in ordinary[1]]
+			self.assertIn("Progress", ordinary_labels)
+			self.assertNotIn("Planned end", ordinary_labels)
+			self.assertNotIn("Planned progress", ordinary_labels)
 
 	@patch.object(export, "_", lambda string, **_: string)
 	def test_acceptance_recheck_is_exported_with_status_tone(self):

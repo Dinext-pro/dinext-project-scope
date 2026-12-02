@@ -16,6 +16,7 @@ const scopeToggle = 'button[title="Filter results by scope"]';
 const seriesApi =
 	"**/api/method/dinext_project_scope.analytics.dynamics.project_result_dynamics?*";
 const treeApi = "**/api/method/dinext_project_scope.analytics.data.project_results?*";
+const transpose = host + ' button[title="Transpose results"]';
 
 function openResults(project) {
 	cy.visit("/app/project/" + project);
@@ -130,6 +131,102 @@ function simulateFullscreen() {
 
 describe("Project result dynamics", () => {
 	const fixture = useReportFixture({ weekly_history: 1 });
+
+	it("transposes filtered branches into root rows and nested structure groups in fullscreen", () => {
+		cy.viewport(1650, 820);
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		rowLink(fixture.title + " shared component").should("exist");
+		simulateFullscreen();
+		cy.get(host + ' button[title="Fullscreen"]').scrollIntoView().click();
+		cy.get(transpose).should("have.attr", "aria-pressed", "false").click();
+		cy.wait("@tree").then(({ response }) => {
+			const { matrix_columns, rows } = response.body.message;
+			expect(rows.map(({ label }) => label)).to.have.members([
+				fixture.title + " result",
+				fixture.title + " peer",
+			]);
+			const groups = matrix_columns
+				.filter(({ fieldname }) => fieldname === "status")
+				.map(({ group_path = [] }) => group_path.map(({ label }) => label));
+			expect(groups).to.deep.include(["Shared work", "Work task"]);
+		});
+		cy.get(transpose).should("have.attr", "aria-pressed", "true");
+		cy.get(host + ' .ag-pinned-left-cols-container [col-id="label"]').should("have.length", 2);
+		rowLink(fixture.title + " shared component").should("not.exist");
+		cy.get(host).contains(".ag-header-group-text", exact("Shared work")).should("be.visible");
+		cy.get(host + ' [col-id="status"] .dinext-scope-badge').should("exist");
+		cy.get(host + ' [col-id="assignment"] .avatar').should("exist");
+		changeDate("reporting_date", fixture.reporting_date);
+		cy.wait("@tree").its("request.query.reporting_date").should("eq", fixture.reporting_date);
+		cy.get(host).contains('.ag-cell[col-id="progress"]', exact("54%")).should("be.visible");
+
+		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select(
+			fixture.title + " secondary"
+		);
+		cy.wait("@tree").its("response.body.message.rows").should((rows) => {
+			expect(rows).to.have.length(2);
+			expect(rows.every(({ context_only }) => context_only)).to.eq(true);
+		});
+		cy.get(host + " .dinext-table--fullscreen").should("exist");
+		cy.get(transpose).click();
+		cy.wait("@tree");
+		cy.get(transpose).should("have.attr", "aria-pressed", "false");
+		cy.get(host + " .dinext-table--fullscreen").should("exist");
+		rowLink(fixture.title + " shared component").should("exist");
+	});
+
+	it("shows and exports planned dates and progress only with Plan in either layout", () => {
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept(
+			"GET",
+			"**/api/method/dinext_project_scope.analytics.export.download_project_results?*"
+		).as("resultsExcel");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		const plan = host + ' input[data-fieldname="show_plan"]';
+		const plannedEnd = host + ' .ag-header-cell[col-id="planned_end_date"]';
+		const horizontal = host + " .ag-body-horizontal-scroll-viewport";
+		const download = (transposed, showPlan) => {
+			cy.get(host + ' button[title="Export XLSX"]').click();
+			cy.wait("@resultsExcel").then(({ request, response }) => {
+				expect(request.query.transposed || "0").to.eq(transposed ? "1" : "0");
+				expect(request.query.show_plan).to.eq(showPlan ? "1" : "0");
+				expect(response.statusCode).to.eq(200);
+				const suffix = transposed ? "-transposed" : "";
+				expect(response.headers["content-disposition"]).to.contain(`project-results${suffix}.xlsx`);
+			});
+		};
+		cy.get(plan).should("not.be.checked").check();
+		cy.wait("@tree");
+		cy.get(horizontal).scrollTo("right");
+		cy.get(plannedEnd).should("be.visible");
+		download(false, true);
+		cy.get(plan).uncheck();
+		cy.wait("@tree");
+		cy.get(horizontal).scrollTo("right");
+		cy.get(plannedEnd).should("not.exist");
+		download(false, false);
+
+		cy.get(transpose).click();
+		cy.wait("@tree").its("response.body.message.matrix_columns").should((columns) => {
+			const planned = columns.filter(({ fieldname }) => fieldname.startsWith("planned_"));
+			expect(planned).to.be.empty;
+		});
+		download(true, false);
+		cy.get(plan).check();
+		cy.wait("@tree").its("response.body.message.matrix_columns").should((columns) => {
+			expect(columns.filter(({ fieldname }) => fieldname === "planned_end_date")).to.have.length(3);
+			expect(columns.filter(({ fieldname }) => fieldname === "planned_progress")).to.have.length(3);
+		});
+		download(true, true);
+		cy.readFile(Cypress.config("downloadsFolder") + "/project-results-transposed.xlsx", null).should(
+			(workbook) => expect(workbook.slice(0, 2).toString()).to.eq("PK")
+		);
+	});
 
 	it("shows all four filters and applies a treemap tile without loading dynamics", () => {
 		cy.login(fixture.actor, fixture.password);

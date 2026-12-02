@@ -509,9 +509,17 @@
 		};
 	}
 
+	function columnRow(row, elementId) {
+		return elementId ? row?.elements?.[elementId] : row;
+	}
+
+	function columnField(column) {
+		return column.element_id ? `${column.element_id}/${column.fieldname}` : column.fieldname;
+	}
+
 	function cellRenderer(column, resultTree) {
 		return (params) => {
-			const row = params.data || {};
+			const row = columnRow(params.data, column.element_id) || {};
 			const value = params.value;
 			switch (column.kind) {
 				case "label":
@@ -589,8 +597,15 @@
 						holder.append(node("span", "dinext-scope-note", __("Plan is incomplete")));
 					return holder;
 				}
-				case "date":
-					return node("span", "", value ? frappe.datetime.str_to_user(value) : "");
+				case "date": {
+					const date = node("span", "", value ? frappe.datetime.str_to_user(value) : "");
+					if (value && column.fieldname === "end_date") {
+						date.title = row.actual_end_date
+							? __("Actual end", null, "Dinext.ProjectScope.Dates")
+							: __("Expected end", null, "Dinext.ProjectScope.Dates");
+					}
+					return date;
+				}
 				case "datetime":
 					return node("span", "", value ? frappe.datetime.str_to_user(value) : "");
 				case "note": {
@@ -615,12 +630,17 @@
 		const result = [];
 		for (const column of columns) {
 			const item = {
-				field: column.fieldname,
+				field: columnField(column),
 				headerName: column.label,
 				width: column.width || 135,
 				minWidth: column.kind === "result_type" ? 66 : 76,
 				cellDataType: false,
 			};
+			if (column.element_id) {
+				item.context = { scopeElementId: column.element_id };
+				item.valueGetter = ({ data }) =>
+					columnRow(data, column.element_id)?.[column.fieldname];
+			}
 			if (column.assignee) {
 				const width = 104;
 				Object.assign(item, {
@@ -649,7 +669,14 @@
 				});
 			}
 			if (column.kind === "result_assignment") item.autoHeight = true;
-			if (resultTree && RESULT_FILTER_FIELDS.has(column.fieldname)) {
+			if (
+				resultTree &&
+				(column.kind === "progress" || column.kind === "plan_date" || column.fieldname === "end_date")
+			) {
+				item.wrapHeaderText = true;
+				item.autoHeaderHeight = true;
+			}
+			if (resultTree && !column.element_id && RESULT_FILTER_FIELDS.has(column.fieldname)) {
 				item.cellClassRules = {
 					"dinext-scope-result-filter-cell": ({ data }) => isResultRow(data),
 				};
@@ -664,24 +691,27 @@
 					])
 				);
 			}
-			if (!column.group_id) {
-				result.push(item);
-			} else {
-				if (!groups.has(column.group_id)) {
+			const path =
+				column.group_path ||
+				(column.group_id ? [{ id: column.group_id, label: column.group }] : []);
+			let siblings = result;
+			for (const { id, label } of path) {
+				if (!groups.has(id)) {
 					const group = {
-						groupId: column.group_id,
-						headerName: column.group,
-						...(column.assignee && {
-							headerTooltip: column.group,
+						groupId: id,
+						headerName: label,
+						...((column.assignee || column.element_id) && {
+							headerTooltip: label,
 							marryChildren: true,
 						}),
 						children: [],
 					};
-					groups.set(column.group_id, group);
-					result.push(group);
+					groups.set(id, group);
+					siblings.push(group);
 				}
-				groups.get(column.group_id).children.push(item);
+				siblings = groups.get(id).children;
 			}
+			siblings.push(item);
 		}
 		return result;
 	}
@@ -703,7 +733,7 @@
 	async function drawGrid(surface, container, columns, rows, options = {}) {
 		if (!surface.active()) return;
 		const definitions = tableColumns(columns, options.resultTree);
-		const columnKey = options.resultTree && columns.map((column) => column.fieldname).join();
+		const columnKey = options.resultTree && JSON.stringify(columns.map(columnField));
 		if ((options.resultTree || options.responsibilityMatrix) && surface.table) {
 			const table = surface.table;
 			if (options.resultTree) {
@@ -713,7 +743,9 @@
 					surface.resultColumnKey = columnKey;
 				}
 				const type = columns.find((column) => column.kind === "result_type");
-				table.api.setColumnWidths([{ key: type.fieldname, newWidth: type.width }]);
+				if (type) {
+					table.api.setColumnWidths([{ key: type.fieldname, newWidth: type.width }]);
+				}
 			} else {
 				table.setOption("columns", definitions);
 				table.expandedIds.clear();
@@ -800,27 +832,29 @@
 						? "dinext-scope-context-row"
 						: "",
 				onCellDoubleClicked({ data, event, colDef }) {
+					const row = columnRow(data, colDef.context?.scopeElementId);
 					if (
-						!opensOnDoubleClick(data, options.resultTree) ||
-						!data.document ||
+						!opensOnDoubleClick(row, options.resultTree) ||
+						!row.document ||
 						event.target.closest("a, button, input, .dinext-table-tree-toggle")
 					)
 						return;
 					const key = filterKey(data, colDef.field);
 					clearTimeout(pendingFilters.get(key));
 					pendingFilters.delete(key);
-					openDocument(data.document_type, data.document);
+					openDocument(row.document_type, row.document);
 				},
 				onCellClicked({ data, event, colDef }) {
+					const row = columnRow(data, colDef.context?.scopeElementId);
 					if (
-						!data ||
+						!row ||
 						event.target.closest("a, button, input, .dinext-table-tree-toggle")
 					)
 						return;
-					if (opensOnDoubleClick(data, options.resultTree)) {
+					if (opensOnDoubleClick(row, options.resultTree)) {
 						const field = colDef.field;
 						if (
-							isResultRow(data) &&
+							isResultRow(row) &&
 							RESULT_FILTER_FIELDS.has(field) &&
 							event.detail < 2
 						) {
@@ -832,24 +866,25 @@
 								setTimeout(() => {
 									pendingFilters.delete(key);
 									if (surface.active())
-										options.toggleResultFilter(field, data[field]);
+										options.toggleResultFilter(field, row[field]);
 								}, 300)
 							);
 						}
 						return;
 					}
-					if (data.document)
+					if (row.document)
 						openDocument(
-							data.document_type,
-							data.document,
-							data.child_field,
-							data.child_document
+							row.document_type,
+							row.document,
+							row.child_field,
+							row.child_document
 						);
-					else if (data.route_report) toReport(data.route_report, data.route_filters);
+					else if (row.route_report) toReport(row.route_report, row.route_filters);
 				},
 				onCellKeyDown(params) {
 					const { data, event, colDef } = params;
-					if (!data || event.target.closest("a, button, input")) return;
+					const row = columnRow(data, colDef.context?.scopeElementId);
+					if (!row || event.target.closest("a, button, input")) return;
 					if (
 						colDef.field === "label" &&
 						data._hasChildren &&
@@ -867,22 +902,22 @@
 						}
 						return;
 					}
-					if (event.key !== "Enter" || opensOnDoubleClick(data, options.resultTree))
+					if (event.key !== "Enter" || opensOnDoubleClick(row, options.resultTree))
 						return;
 					if (data.cells?.[colDef.field]?.details) {
 						impactDetails(
 							data,
 							columns.find((column) => column.fieldname === colDef.field)
 						);
-					} else if (data.document) {
+					} else if (row.document) {
 						openDocument(
-							data.document_type,
-							data.document,
-							data.child_field,
-							data.child_document
+							row.document_type,
+							row.document,
+							row.child_field,
+							row.child_document
 						);
-					} else if (data.route_report) {
-						toReport(data.route_report, data.route_filters);
+					} else if (row.route_report) {
+						toReport(row.route_report, row.route_filters);
 					}
 				},
 			},
@@ -1971,12 +2006,16 @@
 				  ]
 				: []),
 			["assignment", __("Assignment"), "result_assignment", 155],
-			[
-				"planned_end_date",
-				__("Planned end", null, "Dinext.ProjectScope.Dates"),
-				"plan_date",
-				140,
-			],
+			...(comparison.show_plan
+				? [
+						[
+							"planned_end_date",
+							__("Planned end", null, "Dinext.ProjectScope.Dates"),
+							"plan_date",
+							140,
+						],
+				  ]
+				: []),
 			[
 				"expected_end_date",
 				__("Expected end", null, "Dinext.ProjectScope.Dates"),
@@ -2083,11 +2122,11 @@
 		return { element, controls };
 	}
 
-	function downloadResultTree(query, surface) {
+	function downloadResults(query, surface) {
 		return downloadWorkbook(
 			"dinext_project_scope.analytics.export.download_project_results",
 			query,
-			"project-results.xlsx",
+			query?.transposed ? "project-results-transposed.xlsx" : "project-results.xlsx",
 			surface
 		);
 	}
@@ -2130,6 +2169,7 @@
 			comparison,
 			exportResults,
 			overdueFilter,
+			layoutSwitch,
 		}
 	) {
 		const project = frm.doc.name;
@@ -2230,6 +2270,19 @@
 			},
 			{ id: "scope-progress-comparison", type: "custom", element: comparison },
 			{
+				id: "scope-transpose-results",
+				type: "button",
+				align: "end",
+				title: __("Transpose results"),
+				iconSvg: frappe.utils.icon("es-line-table-view", "sm"),
+				active: () => layoutSwitch.active,
+				onClick({ table }) {
+					const pending = layoutSwitch.toggle();
+					table.refreshToolbar();
+					return pending;
+				},
+			},
+			{
 				id: "scope-download-results",
 				type: "button",
 				align: "end",
@@ -2286,6 +2339,7 @@
 		);
 		let revision = 0;
 		let appliedQuery = null;
+		let transposed = false;
 		const responsible = resultResponsibleFilter(surface, charts, refresh);
 		let overdue = false;
 		const comparison = progressControls(surface, refresh);
@@ -2307,7 +2361,16 @@
 				dynamics,
 				canDelete,
 				comparison: comparison.element,
-				exportResults: () => downloadResultTree(appliedQuery, surface),
+				exportResults: () => downloadResults(appliedQuery, surface),
+				layoutSwitch: {
+					get active() {
+						return transposed;
+					},
+					toggle() {
+						transposed = !transposed;
+						return refresh();
+					},
+				},
 				overdueFilter: {
 					get active() {
 						return overdue;
@@ -2370,6 +2433,7 @@
 			const query = {
 				...outerQuery,
 				show_plan: comparison.controls.show_plan.get_value() ? 1 : 0,
+				...(transposed && { transposed: 1 }),
 			};
 			let result;
 			try {
@@ -2394,7 +2458,7 @@
 			await drawGrid(
 				surface,
 				table,
-				resultColumns(table, result.rows, result.comparison),
+				result.matrix_columns || resultColumns(table, result.rows, result.comparison),
 				result.rows,
 				tableOptions
 			);

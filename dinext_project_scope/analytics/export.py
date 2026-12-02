@@ -69,26 +69,37 @@ def rich_codes(entries):
 	return CellRichText(segments)
 
 
+def header_path(column):
+	if path := column.get("group_path"):
+		return path
+	if group_id := column.get("group_id"):
+		return [{"id": group_id, "label": column["group"]}]
+	return []
+
+
 def write_table_header(sheet, columns):
-	grouped = any(column.get("group_id") for column in columns)
-	for group_id, iterator in groupby(enumerate(columns, start=1), key=lambda item: item[1].get("group_id")):
-		items = list(iterator)
-		if group_id:
-			first, last = items[0][0], items[-1][0]
+	paths = [header_path(column) for column in columns]
+	height = max((len(path) + 1 for path in paths), default=1)
+	for level in range(height - 1):
+		group_ids = (path[level]["id"] if len(path) > level else None for path in paths)
+		for group_id, items in groupby(enumerate(group_ids, start=1), key=lambda item: item[1]):
+			if not group_id:
+				continue
+			indices = [index for index, _group_id in items]
+			first, last = indices[0], indices[-1]
 			if first != last:
-				sheet.merge_cells(start_row=1, end_row=1, start_column=first, end_column=last)
-			write_header(sheet.cell(1, first), items[0][1]["group"])
-		for index, definition in items:
-			header_row = 2 if grouped and group_id else 1
-			if grouped and not group_id:
-				sheet.merge_cells(start_row=1, end_row=2, start_column=index, end_column=index)
-			write_header(sheet.cell(header_row, index), definition["label"])
-			sheet.column_dimensions[sheet.cell(header_row, index).column_letter].width = min(
-				58, definition["width"] / 7
-			)
-	for number in range(1, 3 if grouped else 2):
+				sheet.merge_cells(start_row=level + 1, end_row=level + 1, start_column=first, end_column=last)
+			write_header(sheet.cell(level + 1, first), paths[first - 1][level]["label"])
+	for index, (definition, path) in enumerate(zip(columns, paths, strict=True), start=1):
+		header_row = len(path) + 1
+		if header_row < height:
+			sheet.merge_cells(start_row=header_row, end_row=height, start_column=index, end_column=index)
+		cell = sheet.cell(header_row, index)
+		write_header(cell, definition["label"])
+		sheet.column_dimensions[cell.column_letter].width = min(58, definition["width"] / 7)
+	for number in range(1, height + 1):
 		sheet.row_dimensions[number].height = 28
-	return 3 if grouped else 2
+	return height + 1
 
 
 def write_report_value(cell, row, column, legend):
@@ -137,7 +148,7 @@ def write_report_value(cell, row, column, legend):
 		cell.number_format = "+0.##;-0.##;0"
 		if color := DELTA_COLORS.get(row.get(f"{field}_direction")):
 			cell.font = Font(color=color, bold=True)
-	if kind == "assignment":
+	if kind in {"assignment", "result_assignment"}:
 		value = " / ".join(member["label"] for member in value or ()) or None
 	if kind in {"date", "plan_date"} and value:
 		value = getdate(value)
@@ -210,7 +221,9 @@ def make_workbook(report_name, columns, rows):
 			sheet.row_dimensions[index].outlineLevel = depth
 		for column_index, definition in enumerate(columns, start=1):
 			cell = sheet.cell(index, column_index)
-			write_report_value(cell, row, definition, legend)
+			element_id = definition.get("element_id")
+			values = row.get("elements", {}).get(element_id, {}) if element_id else row
+			write_report_value(cell, values, definition, legend)
 			if row.get("is_group"):
 				cell.fill = GROUP_FILL
 				cell.font = Font(bold=True)
@@ -259,10 +272,15 @@ def download_project_results(
 	reporting_date: str | None = None,
 	baseline_date: str | None = None,
 	show_plan: int | str | bool = 0,
+	transposed: int | str | bool = 0,
 ) -> None:
-	"""Send an XLSX with the same data and comparison columns as the results tree."""
+	"""Send an XLSX with the same data and columns as the chosen results view."""
 	frappe.has_permission(data.DELIVERABLE, "export", throw=True)
-	view = data.project_results(project, filters, reporting_date, baseline_date, show_plan)
+	view = data.project_results(project, filters, reporting_date, baseline_date, show_plan, transposed=transposed)
+	if "matrix_columns" in view:
+		content = make_workbook("Project Results", view["matrix_columns"], view["rows"])
+		provide_binary_file("project-results-transposed", "xlsx", content)
+		return
 	comparison = view["comparison"]
 	columns = [
 		column("label", _("Deliverable / Work"), width=285),
@@ -289,12 +307,15 @@ def download_project_results(
 				column("plan_delta", _("Δ from plan"), kind="delta"),
 			]
 		)
-	columns.extend(
-		[
-			column("assignment", _("Assignment"), kind="assignment", width=170),
+	columns.append(column("assignment", _("Assignment"), kind="assignment", width=170))
+	if comparison["show_plan"]:
+		columns.append(
 			column(
 				"planned_end_date", _("Planned end", context="Dinext.ProjectScope.Dates"), kind="plan_date"
-			),
+			)
+		)
+	columns.extend(
+		[
 			column("expected_end_date", _("Expected end", context="Dinext.ProjectScope.Dates"), kind="date"),
 			column("actual_end_date", _("Actual end", context="Dinext.ProjectScope.Dates"), kind="date"),
 		]
