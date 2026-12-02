@@ -625,7 +625,7 @@
 		};
 	}
 
-	function tableColumns(columns, { resultTree, transposed }) {
+	function tableColumns(columns, { resultTree, transposed }, groupState) {
 		const groups = new Map();
 		const result = [];
 		for (const column of columns) {
@@ -648,6 +648,7 @@
 				item.context = { scopeElementId: column.element_id };
 				item.valueGetter = ({ data }) =>
 					columnRow(data, column.element_id)?.[column.fieldname];
+				if (column.fieldname !== "progress") item.columnGroupShow = "open";
 			}
 			if (column.assignee) {
 				const width = 104;
@@ -708,7 +709,7 @@
 				column.group_path ||
 				(column.group_id ? [{ id: column.group_id, label: column.group }] : []);
 			let siblings = result;
-			for (const { id, label } of path) {
+			for (const [depth, { id, label }] of path.entries()) {
 				if (!groups.has(id)) {
 					const group = {
 						groupId: id,
@@ -716,6 +717,10 @@
 						...((column.assignee || column.element_id) && {
 							headerTooltip: label,
 							marryChildren: true,
+						}),
+						...(column.element_id && {
+							openByDefault: groupState?.get(id) ?? true,
+							...(depth > 0 && { columnGroupShow: "open" }),
 						}),
 						children: [],
 					};
@@ -745,14 +750,18 @@
 
 	async function drawGrid(surface, container, columns, rows, options = {}) {
 		if (!surface.active()) return;
-		const definitions = tableColumns(columns, options);
 		const columnKey = options.resultTree && JSON.stringify(columns.map(columnField));
 		if ((options.resultTree || options.responsibilityMatrix) && surface.table) {
 			const table = surface.table;
 			if (options.resultTree) {
 				table.clearRowCheck();
 				if (surface.resultColumnKey !== columnKey) {
-					table.setOption("columns", definitions);
+					// Keep the state of groups that temporarily disappear from the filtered view.
+					const groupState = (surface.resultGroupState ??= new Map());
+					for (const { groupId, open } of table.api.getColumnGroupState()) {
+						groupState.set(groupId, open);
+					}
+					table.setOption("columns", tableColumns(columns, options, groupState));
 					surface.resultColumnKey = columnKey;
 				}
 				const type = columns.find((column) => column.kind === "result_type");
@@ -760,7 +769,7 @@
 					table.api.setColumnWidths([{ key: type.fieldname, newWidth: type.width }]);
 				}
 			} else {
-				table.setOption("columns", definitions);
+				table.setOption("columns", tableColumns(columns, options));
 				table.expandedIds.clear();
 			}
 			for (const id of expansionIds(rows, options.expand)) table.expandedIds.add(id);
@@ -810,7 +819,7 @@
 		const table = await window.DinextTable.create({
 			container: grid,
 			data: rows,
-			columns: definitions,
+			columns: tableColumns(columns, options),
 			expandedIds: expansionIds(rows, options.expand),
 			filter: { enabled: false },
 			edit: false,

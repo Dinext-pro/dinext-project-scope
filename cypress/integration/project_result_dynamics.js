@@ -213,6 +213,66 @@ describe("Project result dynamics", () => {
 		rowLink(fixture.title + " shared component").should("exist");
 	});
 
+	it("collapses structure groups to actual progress in fullscreen", () => {
+		cy.viewport(1650, 820);
+		cy.login(fixture.actor, fixture.password);
+		cy.intercept("GET", treeApi).as("tree");
+		openResults(fixture.project);
+		cy.wait("@tree");
+		simulateFullscreen();
+		cy.get(host + ' button[title="Fullscreen"]').scrollIntoView().click();
+		cy.document().then((doc) => {
+			Object.assign(doc.fullscreenElement.style, { position: "fixed", inset: "0", zIndex: "1100" });
+		});
+		cy.get(transpose).click();
+		cy.wait("@tree");
+		cy.get(host + ' input[data-fieldname="show_plan"]').check();
+		cy.wait("@tree");
+
+		const parent = "/Shared%20work:1";
+		const child = parent + "/Work%20task:1";
+		const scrollbar = host + " .ag-body-horizontal-scroll-viewport";
+		const category = host + ' .dinext-scope-charts select[data-fieldname="category"]';
+		const scrollRight = () => cy.get(scrollbar).scrollTo("right", { ensureScrollable: false });
+		const group = (label) =>
+			cy.get(host).contains(".ag-header-group-text", exact(label)).closest(".ag-header-group-cell");
+		const assertCollapsed = (element) => {
+			cy.get(host + ' .ag-header-cell[col-id^="' + element + '/"]').should(($columns) => {
+				expect([...$columns].map((column) => column.getAttribute("col-id"))).to.deep.eq([
+					element + "/progress",
+				]);
+			});
+			cy.get(host + ' .ag-cell[col-id="' + element + '/progress"] .progress[role="progressbar"]')
+				.should("be.visible");
+		};
+
+		scrollRight();
+		group("Work task").find(".ag-header-expand-icon-expanded").click();
+		scrollRight();
+		assertCollapsed(child);
+
+		group("Shared work").find(".ag-header-expand-icon-expanded").click();
+		scrollRight();
+		assertCollapsed(parent);
+		cy.get(host + ' .ag-header-cell[col-id="planned_progress"]').should("exist");
+
+		cy.get(category).select(fixture.title);
+		cy.wait("@tree");
+		cy.get(host + " .ag-header-group-text").should("not.exist");
+		cy.get(category).select("");
+		cy.wait("@tree");
+		scrollRight();
+		assertCollapsed(parent);
+		group("Shared work").find(".ag-header-expand-icon-collapsed").click();
+		scrollRight();
+		assertCollapsed(child);
+		group("Work task").find(".ag-header-expand-icon-collapsed").click();
+		scrollRight();
+		cy.get(host + ' .ag-header-cell[col-id="' + child + '/planned_progress"]').should("be.visible");
+		cy.get(host + ' .ag-header-cell[col-id="' + child + '/end_date"]').should("be.visible");
+		cy.get(host + " .dinext-table--fullscreen").should("exist");
+	});
+
 	it("shows and exports planned dates and progress only with Plan in either layout", () => {
 		cy.login(fixture.actor, fixture.password);
 		cy.intercept("GET", treeApi).as("tree");
