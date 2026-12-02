@@ -202,6 +202,8 @@ describe("Project scope charts", () => {
 			`${resultHost} .dinext-scope-progress-controls input[data-fieldname="${field}"]`;
 		const header = (field) => `${resultHost} .ag-header-cell[col-id="${field}"]`;
 		const cell = (field) => resultCells(`${fixture.title} peer`).find(`[col-id="${field}"]`);
+		const planColumns = ["planned_progress", "plan_delta", "planned_end_date"];
+		const baselineColumns = ["baseline_progress", "baseline_delta"];
 		function setDate(field, date) {
 			cy.window().then((win) => {
 				cy.get(control(field))
@@ -216,8 +218,9 @@ describe("Project scope charts", () => {
 			.should("have.value", "")
 			.and("have.attr", "placeholder", "Reporting date");
 		cell("progress").find('[role="progressbar"]').should("have.attr", "aria-valuenow", "20");
-		cy.get(header("planned_progress")).should("not.exist");
-		cy.get(header("baseline_progress")).should("not.exist");
+		for (const field of [...planColumns, ...baselineColumns]) {
+			cy.get(header(field)).should("not.exist");
+		}
 		setDate("reporting_date", fixture.reporting_date);
 		cell("progress").find('[role="progressbar"]').should("have.attr", "aria-valuenow", "54");
 		setDate("baseline_date", fixture.baseline_date);
@@ -230,7 +233,7 @@ describe("Project scope charts", () => {
 			.invoke("attr", "aria-colcount")
 			.then((count) => {
 				cy.get(control("show_plan")).check();
-				cy.get(grid).should("have.attr", "aria-colcount", String(Number(count) + 3));
+				cy.get(grid).should("have.attr", "aria-colcount", String(Number(count) + planColumns.length));
 			});
 		cy.get(`${resultHost} .ag-body-horizontal-scroll-viewport`).scrollTo(330, 0, {
 			ensureScrollable: false,
@@ -284,10 +287,11 @@ describe("Project scope charts", () => {
 		cy.get(grid)
 			.invoke("attr", "aria-colcount")
 			.then((count) => {
+				const withoutPlan = Number(count) - planColumns.length;
 				cy.get(control("show_plan")).uncheck();
-				cy.get(grid).should("have.attr", "aria-colcount", String(Number(count) - 2));
+				cy.get(grid).should("have.attr", "aria-colcount", String(withoutPlan));
 				setDate("baseline_date", "");
-				cy.get(grid).should("have.attr", "aria-colcount", String(Number(count) - 4));
+				cy.get(grid).should("have.attr", "aria-colcount", String(withoutPlan - baselineColumns.length));
 			});
 		cy.get(`${resultHost} .ag-body-horizontal-scroll-viewport`).scrollTo(0, 0, {
 			ensureScrollable: false,

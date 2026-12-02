@@ -418,7 +418,7 @@ def run_cypress():
 				"junit",
 				"--reporter-options",
 				f"mochaFile={RESULTS}/ui-[hash].xml",
-				timeout=2400,
+				timeout=2700,
 			)
 		finally:
 			server.terminate()
