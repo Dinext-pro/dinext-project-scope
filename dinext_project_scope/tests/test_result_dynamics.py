@@ -154,6 +154,35 @@ class TestResultDynamics(TestCase):
 			self.read()["responsible"]["items"], [{"value": data.ONLY_EMPTY, "label": "", "count": 4}]
 		)
 
+	def test_transposed_dynamics_use_only_matching_top_level_results(self):
+		self.add(
+			deliverable("parent", "Testing", progress=30),
+			deliverable("nested", progress=95),
+			deliverable("root", progress=60),
+			deliverable("cancelled", status="Cancelled", progress=20),
+		)
+		self.structure = {"parent": nested("nested")}
+		self.assignments = {
+			"nested": [assignment("member")],
+			"root": [assignment("member")],
+		}
+		payload = self.read(filters={"category": "Rollout", "responsible": "User:member"}, transposed=1)
+		self.assertEqual(payload["category"]["count"], 1)
+		self.assertEqual(payload["category"]["series"]["actual"][-1], [str(TODAY), 60])
+		self.assertEqual(payload["responsible"]["items"], [{"value": "User:member", "label": "member", "count": 1}])
+		self.assertEqual(self.journal_query.kwargs["filters"]["deliverable"], ["in", ["root"]])
+
+		with patch.object(data, "load_result_scopes", return_value=({}, {"nested": {"training"}})):
+			nested_only = self.read(filters={"scope_items": ["training"]}, transposed=1)
+		self.assertEqual(nested_only["category"]["count"], 0)
+		self.assertEqual(nested_only["responsible"]["items"], [])
+		self.assertEqual(nested_only["weekly"], [])
+		self.assertIsNone(self.journal_query)
+
+		cancelled = self.read(filters={"status": "Cancelled"}, transposed=1)
+		self.assertEqual(cancelled["category"]["count"], 1)
+		self.assertEqual(cancelled["category"]["series"]["actual"][-1], [str(TODAY), 20])
+
 	def test_responsible_filter_retains_tree_context_but_counts_shared_result_once(self):
 		self.add(deliverable("parent"), deliverable("peer"), deliverable("shared", "Integration"))
 		structure = {"parent": nested("shared"), "peer": nested("shared")}

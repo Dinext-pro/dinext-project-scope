@@ -132,10 +132,11 @@ function simulateFullscreen() {
 describe("Project result dynamics", () => {
 	const fixture = useReportFixture({ weekly_history: 1 });
 
-	it("transposes filtered branches into root rows and nested structure groups in fullscreen", () => {
+	it("filters transposed root rows and charts together in fullscreen", () => {
 		cy.viewport(1650, 820);
 		cy.login(fixture.actor, fixture.password);
 		cy.intercept("GET", treeApi).as("tree");
+		cy.intercept("GET", seriesApi).as("dynamics");
 		openResults(fixture.project);
 		cy.wait("@tree");
 		rowLink(fixture.title + " shared component").should("exist");
@@ -192,22 +193,51 @@ describe("Project result dynamics", () => {
 
 		const category = host + ' .dinext-scope-charts select[data-fieldname="category"]';
 		cy.get(category).select(fixture.title);
-		cy.wait("@tree").its("response.body.message.matrix_columns").should((columns) => {
-			expect(columns.filter(({ element_id }) => element_id)).to.be.empty;
+		cy.wait("@tree").its("response.body.message").should(({ rows, matrix_columns, scope_groups }) => {
+			expect(rows).to.have.length(2);
+			expect(rows.every((row) => row.category === fixture.title && !row.context_only)).to.eq(true);
+			expect(matrix_columns.some(({ group_path }) => group_path?.length === 2)).to.eq(true);
+			const counts = new Map(scope_groups.flatMap(({ items }) => items.map(({ name, count }) => [name, count])));
+			expect(counts.get(fixture.scope)).to.eq(2);
+			expect(counts.get(fixture.rollout_scope)).to.eq(1);
 		});
-		cy.get(host + " .ag-header-group-text").should("not.exist");
+		cy.get(host + " .dinext-scope-donut-count").should(($counts) => {
+			expect([...$counts].map((node) => node.textContent)).to.deep.eq(["2", "2", "2"]);
+		});
+		cy.get(category).find("option").should(($options) => {
+			expect([...$options].map((option) => option.value)).not.to.include(fixture.title + " secondary");
+		});
+		cy.get(host + " " + toggle).click();
+		cy.wait("@dynamics").then(({ request, response }) => {
+			expect(request.query.transposed).to.eq("1");
+			expect(response.body.message.category.count).to.eq(2);
+		});
 		cy.get(host + " .dinext-table--fullscreen").should("exist");
 
+		cy.get(transpose).click();
+		cy.wait("@tree");
+		cy.wait("@dynamics");
 		cy.get(category).select(fixture.title + " secondary");
 		cy.wait("@tree").its("response.body.message.rows").should((rows) => {
 			expect(rows).to.have.length(2);
 			expect(rows.every(({ context_only }) => context_only)).to.eq(true);
 		});
-		cy.get(scrollbar).scrollTo("right", { ensureScrollable: false });
-		cy.get(host).contains(".ag-header-group-text", exact("Work task")).should("be.visible");
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 1);
+		cy.get(transpose).click();
+		cy.wait("@tree").its("response.body.message").should(({ rows, counts, responsible }) => {
+			expect(rows).to.be.empty;
+			expect(counts.category).to.be.empty;
+			expect(responsible.items).to.be.empty;
+		});
+		cy.wait("@dynamics").its("response.body.message.category.count").should("eq", 0);
+		cy.get(category).should("have.value", fixture.title + " secondary");
+		cy.get(host + " .dinext-scope-donut-count").should(($counts) => {
+			expect([...$counts].map((node) => node.textContent)).to.deep.eq(["0", "0", "0"]);
+		});
 		cy.get(host + " .dinext-table--fullscreen").should("exist");
 		cy.get(transpose).click();
 		cy.wait("@tree");
+		cy.wait("@dynamics");
 		cy.get(transpose).should("have.attr", "aria-pressed", "false");
 		cy.get(host + " .dinext-table--fullscreen").should("exist");
 		rowLink(fixture.title + " shared component").should("exist");
@@ -256,7 +286,11 @@ describe("Project result dynamics", () => {
 		assertCollapsed(parent);
 		cy.get(host + ' .ag-header-cell[col-id="planned_progress"]').should("exist");
 
-		cy.get(category).select(fixture.title);
+		cy.get(transpose).click();
+		cy.wait("@tree");
+		cy.get(category).select(fixture.title + " secondary");
+		cy.wait("@tree");
+		cy.get(transpose).click();
 		cy.wait("@tree");
 		cy.get(host + " .ag-header-group-text").should("not.exist");
 		cy.get(category).select("");

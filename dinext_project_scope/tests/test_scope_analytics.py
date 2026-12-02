@@ -115,11 +115,11 @@ class TestScopeAnalytics(TestCase):
 		today = date(2026, 11, 20)
 		person = {"doctype": "User", "name": "member", "label": "Team member", "image": "/files/photo.png"}
 		deliverables = {
-			"root": {"title": "Warehouse", "status": "In Progress"},
-			"peer": {"title": "Packing"},
+			"root": {"title": "Warehouse", "status": "In Progress", "category": "Rollout"},
+			"peer": {"title": "Packing", "category": "Rollout"},
 			"nested": {"title": "Customer integration", "category": "Integration",
 				"expected_end_date": date(2026, 11, 26)},
-			"separate": {"title": "Training"},
+			"separate": {"title": "Training", "category": "Training"},
 		}
 
 		def slot(label, kind, target=None, optional=0):
@@ -154,12 +154,20 @@ class TestScopeAnalytics(TestCase):
 			"subtask": {"subject": "Scan item", "parent_task": "work"},
 			"prep": {"subject": "Prepare the warehouse", "status": "Open", "progress": 0},
 		}
+		scopes = {
+			name: frappe._dict(scope_type="Locations", scope_title=name)
+			for name in ("warehouse", "packing", "integration")
+		}
+		scope_links = {"root": {"warehouse"}, "peer": {"packing"}, "nested": {"integration"}}
+		assignments = {"root": {data.ACCOUNTABLE_CODE: [person]}, "nested": {data.ACCOUNTABLE_CODE: [person]}}
 		with (
 			patch.object(data, "project_ids", return_value=["project"]),
 			patch.object(data, "get_deliverables", return_value=deliverables),
 			patch.object(data, "load_structure", return_value=structure),
-			patch.object(data, "load_result_scopes", return_value=({}, {})),
-			patch.object(data, "result_tree_responsibilities", return_value=[]),
+			patch.object(data, "load_result_scopes", return_value=(scopes, scope_links)),
+			patch.object(data, "result_tree_responsibilities", return_value=[data.ACCOUNTABLE_CODE]),
+			patch.object(data, "load_assignments", return_value={}),
+			patch.object(data, "result_tree_responsibles", return_value=assignments),
 			patch.object(data, "available_tasks", return_value=tasks),
 			patch.object(data, "work_assignees", return_value={("Task", "work"): [person]}),
 			patch.object(data, "getdate", side_effect=lambda value=None: value or today),
@@ -170,9 +178,12 @@ class TestScopeAnalytics(TestCase):
 			}),
 		):
 			unfiltered = data.project_results("project", show_plan=1, transposed=1)
+			nested_only = data.project_results("project", {"category": "Integration"}, transposed=1)
+			scoped = data.project_results("project", {"scope_items": ["warehouse"]}, transposed=1)
+			assigned = data.project_results("project", {"responsible": "User:member"}, transposed=1)
 			view = data.project_results(
 				"project",
-				{"category": "Integration"},
+				{"category": "Rollout"},
 				reporting_date="2026-11-15",
 				baseline_date="2026-11-12",
 				show_plan=1,
@@ -193,13 +204,25 @@ class TestScopeAnalytics(TestCase):
 		preparation = initial_groups["Preparation"]
 		self.assertEqual(initial_rows["root"]["elements"][preparation]["progress"], 0)
 		self.assertNotIn(preparation, initial_rows["peer"]["elements"])
-		self.assertEqual(set(group_ids(view)), {"Installation", "Validation"})
+		self.assertEqual(nested_only["rows"], [])
+		self.assertTrue(all(not counts for counts in nested_only["counts"].values()))
+		self.assertEqual(nested_only["responsible"]["items"], [])
+		self.assertNotIn("Integration", {item["name"] for item in view["options"]["category"]})
+		self.assertEqual(view["counts"]["category"], [{"name": "Rollout", "count": 2}])
+		self.assertEqual([row["document"] for row in scoped["rows"]], ["root"])
+		self.assertEqual(
+			{item["name"]: item["count"] for group in scoped["scope_groups"] for item in group["items"]},
+			{"warehouse": 1, "packing": 0, "integration": 0},
+		)
+		self.assertEqual([row["document"] for row in assigned["rows"]], ["root"])
+		self.assertEqual(assigned["responsible"]["items"], [{"value": "User:member", "label": "Team member", "count": 1}])
+		self.assertEqual(set(group_ids(view)), {"Installation", "Validation", "Preparation"})
 
 		rows = {row["document"]: row for row in view["rows"]}
 		self.assertEqual(set(rows), {"root", "peer"})
-		self.assertTrue(all(row["context_only"] and "children" not in row for row in rows.values()))
+		self.assertTrue(all(not row.get("context_only") and "children" not in row for row in rows.values()))
 		root, peer = rows["root"]["elements"], rows["peer"]["elements"]
-		self.assertEqual(len(root), 2)
+		self.assertEqual(len(root), 3)
 		self.assertEqual(len(peer), 2)
 		self.assertFalse(root.keys() & peer.keys())
 		paths = {
@@ -207,7 +230,7 @@ class TestScopeAnalytics(TestCase):
 			for column in view["matrix_columns"]
 			if column.get("group_path")
 		}
-		self.assertEqual(paths, {("Installation",), ("Installation", "Validation")})
+		self.assertEqual(paths, {("Installation",), ("Installation", "Validation"), ("Preparation",)})
 		elements = {row["document"]: row for row in root.values()}
 		self.assertEqual(elements["nested"]["end_date"], date(2026, 11, 26))
 		work = elements["work"]

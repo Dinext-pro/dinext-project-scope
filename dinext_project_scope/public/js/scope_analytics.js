@@ -1037,9 +1037,13 @@
 			},
 			draw(options, counts, selected = panel.getValue() || "") {
 				if (control) {
+					const names = options.map(({ name }) => name);
+					if (selected && !names.some((name) => optionValue(name) === selected)) {
+						names.push(selected === EMPTY ? "" : selected);
+					}
 					control.df.options = [
 						all,
-						...options.map(({ name }) => ({
+						...names.map((name) => ({
 							value: optionValue(name),
 							label: frappe.utils.escape_html(display(name)),
 						})),
@@ -2433,6 +2437,7 @@
 				filters: JSON.stringify(filters),
 				reporting_date: reporting_date.get_value() || frappe.datetime.get_today(),
 				baseline_date: baseline_date.get_value() || "",
+				...(transposed && { transposed: 1 }),
 			};
 		}
 
@@ -2457,7 +2462,6 @@
 			const query = {
 				...outerQuery,
 				show_plan: comparison.controls.show_plan.get_value() ? 1 : 0,
-				...(transposed && { transposed: 1 }),
 			};
 			let result;
 			try {

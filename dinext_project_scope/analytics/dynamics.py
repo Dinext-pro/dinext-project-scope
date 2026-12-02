@@ -33,6 +33,7 @@ def project_result_dynamics(
 	filters: dict[str, ReportFilterValue] | str | None = None,
 	reporting_date: str | None = None,
 	baseline_date: str | None = None,
+	transposed: int | str | bool = 0,
 ) -> ProjectResultDynamicsResponse:
 	"""Return deliverable progress series and assignment counts for the selected slice."""
 	projects = data.project_ids(project, required=True)
@@ -41,28 +42,33 @@ def project_result_dynamics(
 	cutoff = min(reporting, today)
 	filters = data.normalize_result_filters(filters)
 	deliverables = data.get_deliverables(projects)
+	top_level_only = bool(cint(transposed))
+	if top_level_only:
+		deliverables = data.root_deliverables(deliverables, data.load_structure(deliverables))
 	scope_links = data.load_result_scopes(project, deliverables)[1] if filters.get("scope_items") else {}
 	matching = data.matching_results(deliverables, filters, today, scope_links=scope_links)
 	codes = data.result_tree_responsibilities() if matching else []
 	responsibles = data.result_tree_responsibles(data.load_assignments(matching), codes) if codes else {}
 	selected = filters.get("responsible") or ""
 
-	eligible = {name for name, row in deliverables.items() if row.get("status") != "Cancelled"}
-	structure = data.load_structure(eligible)
-	children = {
-		name: [
-			slot.element
-			for slot in slots
-			if slot.element_type == data.DELIVERABLE and slot.element in eligible
-		]
-		for name, slots in structure.items()
-	}
 	selection = {
-		name
-		for name in matching
+		name: row
+		for name, row in matching.items()
 		if not selected or data.matches_result_responsible(responsibles.get(name, {}), selected)
 	}
-	roots = {name: matching[name] for name in slice_roots(eligible & selection, children)}
+	roots = selection
+	if not top_level_only:
+		eligible = {name for name, row in deliverables.items() if row.get("status") != "Cancelled"}
+		structure = data.load_structure(eligible)
+		children = {
+			name: [
+				slot.element
+				for slot in slots
+				if slot.element_type == data.DELIVERABLE and slot.element in eligible
+			]
+			for name, slots in structure.items()
+		}
+		roots = {name: matching[name] for name in slice_roots(eligible & selection.keys(), children)}
 	journal = defaultdict(list)
 	for event in data.deliverable_log_events(roots, cutoff):
 		journal[event.deliverable].append(event)
@@ -78,7 +84,9 @@ def project_result_dynamics(
 		"baseline_date": str(baseline) if baseline else None,
 		"range": [str(day) for day in time_range],
 		"category": category,
-		"responsible": data.result_responsible_chart(matching, responsibles, selected),
+		"responsible": data.result_responsible_chart(
+			selection if top_level_only else matching, responsibles, selected
+		),
 		"weekly": weekly_progress(series["actual"], cutoff),
 		"weekly_comparison": weekly_comparison(series, cutoff, reporting),
 	}

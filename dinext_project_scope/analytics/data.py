@@ -314,6 +314,10 @@ def root_names(deliverables, structure):
 	return set(deliverables) - nested
 
 
+def root_deliverables(deliverables, structure):
+	return {name: deliverables[name] for name in sorted(root_names(deliverables, structure))}
+
+
 def plan_dates(deliverable):
 	start = deliverable.get("planned_start_date")
 	end = deliverable.get("planned_end_date")
@@ -533,12 +537,14 @@ def results_view(
 	other_work=None,
 	assigned_work=None,
 	scope_links=None,
+	selected_roots=None,
 ):
 	today = today or getdate()
-	# Compute the filtered document set once; a document may appear in more than one branch.
-	matching = matching_results(
-		deliverables, filters, today, scope_links=scope_links, responsibles=responsibles
-	)
+	matching = selected_roots
+	if matching is None:
+		matching = matching_results(
+			deliverables, filters, today, scope_links=scope_links, responsibles=responsibles
+		)
 	visible_structure = {
 		name: [slot for slot in slots if slot.get("element") or not cint(slot.get("is_optional"))]
 		for name, slots in structure.items()
@@ -552,12 +558,6 @@ def results_view(
 		other_work=other_work,
 		assigned_work=assigned_work,
 	)
-	roots = [tree.deliverable(name) for name in sorted(root_names(deliverables, structure))]
-	# A historical cycle may have no root. Its reads stay available without following the loop.
-	for name in deliverables:
-		if name not in tree.encountered:
-			roots.append(tree.deliverable(name))
-
 	def retain_branch(row, *, keep_work=False):
 		if row.get("document_type") != DELIVERABLE or row.get("is_other"):
 			return row if keep_work else None
@@ -571,7 +571,15 @@ def results_view(
 			return {**row, "context_only": not selected, "children": children}
 		return None
 
-	filtered = [branch for row in roots if (branch := retain_branch(row)) is not None]
+	if selected_roots is not None:
+		filtered = [tree.deliverable(name) for name in selected_roots]
+	else:
+		roots = [tree.deliverable(name) for name in sorted(root_names(deliverables, structure))]
+		# A historical cycle may have no root. Its reads stay available without following the loop.
+		for name in deliverables:
+			if name not in tree.encountered:
+				roots.append(tree.deliverable(name))
+		filtered = [branch for row in roots if (branch := retain_branch(row)) is not None]
 	return sorted(filtered, key=row_sort_key), {
 		key: distribution(matching.values(), key) for key in RESULT_FILTERS
 	}
@@ -884,6 +892,13 @@ def project_results(
 	tasks = available_tasks(project, structure)
 	other_work = available_other_work(project, structure)
 	scope_items, scope_links = load_result_scopes(project, deliverables)
+	filter_candidates = deliverables
+	selected_roots = None
+	if include_matrix:
+		filter_candidates = root_deliverables(deliverables, structure)
+		selected_roots = matching_results(
+			filter_candidates, filters, today, scope_links=scope_links, responsibles=responsibles
+		)
 	rows, counts = results_view(
 		deliverables,
 		structure,
@@ -894,16 +909,21 @@ def project_results(
 		other_work=other_work,
 		assigned_work=work_assignees(tasks, other_work),
 		scope_links=scope_links,
+		selected_roots=selected_roots,
 	)
 	add_result_progress(rows, reporting, baseline, show_plan, today)
-	# Keep other participants selectable while the tree shows the selected participant's results.
-	responsible_candidates = matching_results(deliverables, filters, today, scope_links=scope_links)
 	scope_groups = []
-	if scope_items:
-		candidates = matching_results(
-			deliverables, {**filters, "scope_items": []}, today, responsibles=responsibles
-		)
-		scope_groups = result_scope_groups(scope_items, scope_links, candidates, filters.get("scope_items", ()))
+	if selected_roots is not None:
+		responsible_candidates = selected_roots
+		scope_groups = result_scope_groups(scope_items, scope_links, selected_roots, ())
+	else:
+		# Keep other participants selectable while the tree shows the selected participant's results.
+		responsible_candidates = matching_results(deliverables, filters, today, scope_links=scope_links)
+		if scope_items:
+			candidates = matching_results(
+				deliverables, {**filters, "scope_items": []}, today, responsibles=responsibles
+			)
+			scope_groups = result_scope_groups(scope_items, scope_links, candidates, filters.get("scope_items", ()))
 	response: ProjectResultsResponse = {
 		"rows": cast(list[ResultRow], rows),
 		"comparison": {
@@ -912,7 +932,7 @@ def project_results(
 			"show_plan": show_plan,
 		},
 		"counts": counts,
-		"options": {key: distribution(deliverables.values(), key) for key in RESULT_FILTERS},
+		"options": {key: distribution(filter_candidates.values(), key) for key in RESULT_FILTERS},
 		"scope_groups": scope_groups,
 		"responsible": result_responsible_chart(
 			responsible_candidates, responsibles, filters.get("responsible") or ""
