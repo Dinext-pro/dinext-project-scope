@@ -126,9 +126,21 @@ class TestScopeAnalytics(TestCase):
 			return {"element_name": label, "element_type": kind, "element": target, "is_optional": optional}
 
 		structure = {
-			"root": [slot("Installation", data.DELIVERABLE, "nested"), slot("Installation", "Task", optional=1)],
-			"peer": [slot("Installation", "Task", optional=1), slot("Installation", data.DELIVERABLE, "nested")],
-			"nested": [slot("Validation", "Task", "work")],
+			"root": [
+				slot("Installation", data.DELIVERABLE, "nested"),
+				slot("Installation", "Task", optional=1),
+				slot("Preparation", "Task", "prep"),
+			],
+			"peer": [
+				slot("Installation", "Task", optional=1),
+				slot("Installation", data.DELIVERABLE, "nested"),
+				slot("Preparation", "Task"),
+			],
+			"nested": [
+				slot("Validation", "Task", "work"),
+				slot("Training", "Task"),
+				slot("Restricted review", "Task", "private-task"),
+			],
 		}
 		tasks = {
 			"work": {
@@ -140,6 +152,7 @@ class TestScopeAnalytics(TestCase):
 				"exp_end_date": date(2026, 11, 18),
 			},
 			"subtask": {"subject": "Scan item", "parent_task": "work"},
+			"prep": {"subject": "Prepare the warehouse", "status": "Open", "progress": 0},
 		}
 		with (
 			patch.object(data, "project_ids", return_value=["project"]),
@@ -154,9 +167,25 @@ class TestScopeAnalytics(TestCase):
 				("Task", "work"): [(date(2026, 11, 15), 72)],
 			}),
 		):
+			unfiltered = data.project_results("project", show_plan=1, transposed=1)
 			view = data.project_results(
 				"project", {"category": "Integration"}, reporting_date="2026-11-15", show_plan=1, transposed=1
 			)
+
+		def group_ids(response):
+			return {
+				column["group_path"][-1]["label"]: column["element_id"]
+				for column in response["matrix_columns"]
+				if column.get("element_id")
+			}
+
+		initial_groups = group_ids(unfiltered)
+		self.assertEqual(set(initial_groups), {"Installation", "Validation", "Preparation"})
+		initial_rows = {row["document"]: row for row in unfiltered["rows"]}
+		preparation = initial_groups["Preparation"]
+		self.assertEqual(initial_rows["root"]["elements"][preparation]["progress"], 0)
+		self.assertNotIn(preparation, initial_rows["peer"]["elements"])
+		self.assertEqual(set(group_ids(view)), {"Installation", "Validation"})
 
 		rows = {row["document"]: row for row in view["rows"]}
 		self.assertEqual(set(rows), {"root", "peer"})
@@ -186,7 +215,7 @@ class TestScopeAnalytics(TestCase):
 		columns = [
 			reports.column("label", "Deliverable"),
 			reports.column("status", "Status", kind="status") | {"group_path": [stage], "element_id": "stage"},
-			reports.column("progress", "Actual progress", kind="progress")
+			reports.column("progress", "Actual progress", kind="result_progress")
 			| {"group_path": [stage, check], "element_id": "stage/check"},
 			reports.column("end_date", "Actual / expected end", kind="date")
 			| {"group_path": [stage, check], "element_id": "stage/check"},

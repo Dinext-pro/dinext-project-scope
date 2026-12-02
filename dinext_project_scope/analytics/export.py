@@ -141,7 +141,7 @@ def write_report_value(cell, row, column, legend):
 		value = _(value, context=context)
 	if kind in {"status", "trace_state"} and (color := STATE_FILLS.get(row.get("status_tone"))):
 		cell.fill = PatternFill("solid", fgColor=rgb(color))
-	if kind == "progress" and value is not None:
+	if kind in {"progress", "result_progress"} and value is not None:
 		value = flt(value) / 100
 		cell.number_format = "0.##%"
 	if kind == "delta" and value is not None:

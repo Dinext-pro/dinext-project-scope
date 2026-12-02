@@ -25,20 +25,25 @@ def describe_slots(structure):
 
 
 def _metrics(show_plan: bool) -> list[ResultMatrixColumn]:
-	fields = [("status", _("Status"), "status", 145)]
+	progress_width = 86
+	date_width = 104
+	fields = [("status", _("Status"), "status", 112)]
 	if show_plan:
 		fields.append((
-			"planned_progress", _("Planned progress", context="Dinext.ProjectScope.Comparison"), "progress", 116
+			"planned_progress",
+			_("Planned progress", context="Dinext.ProjectScope.Comparison"),
+			"result_progress",
+			progress_width,
 		))
 	fields.extend([
-		("progress", _("Actual progress", context="Dinext.ProjectScope.Comparison"), "progress", 116),
-		("assignment", _("Assignment"), "result_assignment", 138),
+		("progress", _("Actual progress", context="Dinext.ProjectScope.Comparison"), "result_progress", progress_width),
+		("assignment", _("Assignment"), "result_assignment", 100),
 	])
 	if show_plan:
 		fields.append((
-			"planned_end_date", _("Planned end", context="Dinext.ProjectScope.Dates"), "plan_date", 138
+			"planned_end_date", _("Planned end", context="Dinext.ProjectScope.Dates"), "plan_date", date_width
 		))
-	fields.append(("end_date", _("Actual / expected end", context="Dinext.ProjectScope.Dates"), "date", 145))
+	fields.append(("end_date", _("Actual / expected end", context="Dinext.ProjectScope.Dates"), "date", date_width))
 	return [
 		{"fieldname": field, "label": label, "kind": kind, "width": width}
 		for field, label, kind, width in fields
@@ -58,7 +63,7 @@ def build(rows: list[ResultRow], show_plan: bool) -> tuple[list[ResultMatrixColu
 	transposed = []
 
 	def collect(children, parent, values):
-		slots = [child for child in children if "structure_slot" in child]
+		slots = [child for child in children if child.get("document") and "structure_slot" in child]
 		for child in sorted(slots, key=lambda item: item["structure_slot"]["position"]):
 			slot = child["structure_slot"]
 			name = slot["name"]

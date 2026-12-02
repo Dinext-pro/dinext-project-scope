@@ -161,23 +161,50 @@ describe("Project result dynamics", () => {
 		rowLink(fixture.title + " shared component").should("not.exist");
 		cy.get(host + ' [col-id="status"] .dinext-scope-badge').should("exist");
 		cy.get(host + ' [col-id="assignment"] .avatar').should("exist");
+		cy.get(host + " .ag-header-viewport .ag-header-cell").should(($headers) => {
+			const widths = new Map(
+				[...$headers].map((header) => [
+					header.getAttribute("col-id"),
+					header.getBoundingClientRect().width,
+				])
+			);
+			for (const [field, oldWidth] of [
+				["status", 145],
+				["progress", 116],
+				["assignment", 138],
+				["end_date", 145],
+			]) {
+				expect(widths.get(field), field).to.be.lessThan(oldWidth);
+			}
+		});
 		const scrollbar = host + " .ag-body-horizontal-scroll-viewport";
-		cy.get(scrollbar).scrollTo("right");
+		cy.get(scrollbar).scrollTo("right", { ensureScrollable: false });
 		cy.get(host).contains(".ag-header-group-text", exact("Shared work")).should("be.visible");
 		cy.get(host).contains(".ag-header-group-text", exact("Work task")).should("be.visible");
 		cy.get(host + ' .ag-pinned-left-cols-container [col-id="label"]').should("have.length", 2);
-		cy.get(scrollbar).scrollTo("left");
+		cy.get(scrollbar).scrollTo("left", { ensureScrollable: false });
 		changeDate("reporting_date", fixture.reporting_date);
 		cy.wait("@tree").its("request.query.reporting_date").should("eq", fixture.reporting_date);
-		cy.get(host).contains('.ag-cell[col-id="progress"]', exact("54%")).should("be.visible");
+		cy.get(host + ' .ag-cell[col-id="progress"] .progress[role="progressbar"][aria-valuenow="54"]')
+			.should("be.visible")
+			.find(".progress-bar")
+			.should("exist");
 
-		cy.get(host + ' .dinext-scope-charts select[data-fieldname="category"]').select(
-			fixture.title + " secondary"
-		);
+		const category = host + ' .dinext-scope-charts select[data-fieldname="category"]';
+		cy.get(category).select(fixture.title);
+		cy.wait("@tree").its("response.body.message.matrix_columns").should((columns) => {
+			expect(columns.filter(({ element_id }) => element_id)).to.be.empty;
+		});
+		cy.get(host + " .ag-header-group-text").should("not.exist");
+		cy.get(host + " .dinext-table--fullscreen").should("exist");
+
+		cy.get(category).select(fixture.title + " secondary");
 		cy.wait("@tree").its("response.body.message.rows").should((rows) => {
 			expect(rows).to.have.length(2);
 			expect(rows.every(({ context_only }) => context_only)).to.eq(true);
 		});
+		cy.get(scrollbar).scrollTo("right", { ensureScrollable: false });
+		cy.get(host).contains(".ag-header-group-text", exact("Work task")).should("be.visible");
 		cy.get(host + " .dinext-table--fullscreen").should("exist");
 		cy.get(transpose).click();
 		cy.wait("@tree");
@@ -230,6 +257,7 @@ describe("Project result dynamics", () => {
 			expect(columns.filter(({ fieldname }) => fieldname === "planned_end_date")).to.have.length(3);
 			expect(columns.filter(({ fieldname }) => fieldname === "planned_progress")).to.have.length(3);
 		});
+		cy.get(host + ' .ag-cell[col-id="planned_progress"] .progress[role="progressbar"]').should("exist");
 		download(true, true);
 		cy.readFile(Cypress.config("downloadsFolder") + "/project-results-transposed.xlsx", null).should(
 			(workbook) => expect(workbook.slice(0, 2).toString()).to.eq("PK")

@@ -636,6 +636,14 @@
 				minWidth: column.kind === "result_type" ? 66 : 76,
 				cellDataType: false,
 			};
+			if (
+				transposed &&
+				["status", "result_progress", "result_assignment", "plan_date", "date"].includes(column.kind)
+			) {
+				item.headerClass = "dinext-scope-result-compact-column";
+				item.cellClass = "dinext-scope-result-compact-column";
+				item.headerTooltip = column.label;
+			}
 			if (column.element_id) {
 				item.context = { scopeElementId: column.element_id };
 				item.valueGetter = ({ data }) =>
