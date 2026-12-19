@@ -60,7 +60,7 @@ def _snapshot(doc: Document, *, check_permission: bool, for_update=False) -> dic
 		entry = _requirement_entry(requirement)
 		if check_permission:
 			for goal in entry["content"]["goals"]:
-				access.check_document("Goal", goal)
+				access.check_document("Dinext Goal", goal)
 		requirements[name] = {
 			**entry,
 			"digest": content_digest(entry),
@@ -427,7 +427,7 @@ def _readable_snapshot(snapshot: dict, doctype: str, readable) -> dict:
 	for entry in requirements.values():
 		if entry["parent"] not in requirements:
 			entry["parent"] = None
-		entry["content"]["goals"] = [goal for goal in entry["content"]["goals"] if readable("Goal", goal)]
+		entry["content"]["goals"] = [goal for goal in entry["content"]["goals"] if readable("Dinext Goal", goal)]
 		del entry["digest"]
 	for entry in specifications.values():
 		entry["content"]["items"] = [
@@ -608,8 +608,8 @@ def _revision_fields(
 		fields.append(
 			{
 				"field": "goals",
-				"before": [{"doctype": "Goal", "name": name, "title": name} for name in previous.get("goals", ())],
-				"after": [{"doctype": "Goal", "name": name, "title": name} for name in current.get("goals", ())],
+				"before": [{"doctype": "Dinext Goal", "name": name, "title": name} for name in previous.get("goals", ())],
+				"after": [{"doctype": "Dinext Goal", "name": name, "title": name} for name in current.get("goals", ())],
 			}
 		)
 	return fields

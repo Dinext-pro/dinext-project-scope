@@ -527,7 +527,7 @@ def impact_relations(requests):
 				for row in entries
 				if row["name"] in names
 			}
-		elif doctype in PROJECT_LINKS or doctype in {"Account", "Project Role", "Territory", "Goal"}:
+		elif doctype in PROJECT_LINKS or doctype in {"Account", "Project Role", "Territory", "Dinext Goal"}:
 			project_link = doctype in PROJECT_LINKS
 			link_filters = {"name": ["in", list(names)]}
 			if project_link:

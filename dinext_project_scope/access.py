@@ -17,7 +17,7 @@ PROJECT_ROWS = {
 	"Project Constraint": {"project_constraints", "custom_constraints_and_assumptions"},
 	"Project Risk": {"custom_project_risks"},
 }
-SHARED_TARGETS = {"Account", "Project Role", "Territory", "Goal"}
+SHARED_TARGETS = {"Account", "Project Role", "Territory", "Dinext Goal"}
 PROJECT_TARGETS = PROJECT_DOCUMENTS | set(PROJECT_ROWS) | {"Task"}
 ASSIGNMENT_TABLES = {
 	"User": ("custom_ts_details", "pt_participant", "pt_role"),

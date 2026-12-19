@@ -34,7 +34,7 @@ def goal_project_parameter(projects):
 
 def make_goal(subject, goal_type, owner, projects):
 	return frappe.get_doc(
-		doctype="Goal",
+		doctype="Dinext Goal",
 		goal_type=goal_type,
 		subject=subject,
 		goal_owner=owner,

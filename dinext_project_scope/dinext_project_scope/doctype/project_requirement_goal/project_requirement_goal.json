@@ -14,7 +14,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Goal",
-   "options": "Goal",
+   "options": "Dinext Goal",
    "reqd": 1
   }
  ],

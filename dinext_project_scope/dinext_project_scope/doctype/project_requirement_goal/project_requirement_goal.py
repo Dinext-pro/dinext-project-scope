@@ -5,5 +5,5 @@ from dinext_project_scope.requirements import RequirementChild
 
 
 class ProjectRequirementGoal(RequirementChild):
-	link_doctype = "Goal"
+	link_doctype = "Dinext Goal"
 	link_field = "goal"

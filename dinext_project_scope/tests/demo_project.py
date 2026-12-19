@@ -502,7 +502,7 @@ def snapshot():
 	if not frappe.local.site.endswith(".localhost"):
 		frappe.throw("Run the demonstration on a localhost site.")
 	project = frappe.get_doc("Project", PORTAL)
-	goal = frappe.db.get_value("Goal", {"subject": GOAL_SUBJECT, "goal_owner": MANAGER})
+	goal = frappe.db.get_value("Dinext Goal", {"subject": GOAL_SUBJECT, "goal_owner": MANAGER})
 	return {
 		"project": project.name,
 		"secondary_project": INTEGRATION,
@@ -550,14 +550,14 @@ def add_demo_goal():
 	]
 	if not all(requirements):
 		frappe.throw("The synthetic demonstration requirements were not found.")
-	goal = frappe.db.get_value("Goal", {"subject": GOAL_SUBJECT, "goal_owner": MANAGER})
+	goal = frappe.db.get_value("Dinext Goal", {"subject": GOAL_SUBJECT, "goal_owner": MANAGER})
 	if not goal:
 		frappe.get_doc("User", MANAGER).add_roles("Goal Owner")
 		kind = "Качество обслуживания (демо)"
 		catalog("Goal Type", kind, goal_type_name=kind)
 		goal = make_goal(GOAL_SUBJECT, kind, MANAGER, (PORTAL, INTEGRATION)).name
 	else:
-		doc = frappe.get_doc("Goal", goal)
+		doc = frappe.get_doc("Dinext Goal", goal)
 		if not doc.goal_projects and not doc.parameters:
 			doc.append("parameters", goal_project_parameter((PORTAL, INTEGRATION)))
 			doc.save()
