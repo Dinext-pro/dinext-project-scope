@@ -60,12 +60,12 @@ def ensure_scope_field_order() -> None:
 
 
 def before_install() -> None:
-	for app, doctype in (("Dinext Common", "Workflow Process"), ("Dinext Goals", "Goal")):
+	for app, doctype in (("Dinext Common", "Workflow Process"), ("Dinext Goals", "Dinext Goal")):
 		if not frappe.db.exists("DocType", doctype):
 			frappe.throw(_("Install a version of {0} that includes {1}.").format(app, doctype))
-	goal = frappe.get_meta("Goal")
+	goal = frappe.get_meta("Dinext Goal")
 	if not all(goal.has_field(field) for field in ("subject", "goal_projects")):
-		frappe.throw(_("Use the Goal DocType from Dinext Goals to link project requirements."))
+		frappe.throw(_("Use the Dinext Goal DocType from Dinext Goals to link project requirements."))
 
 
 def after_install() -> None:

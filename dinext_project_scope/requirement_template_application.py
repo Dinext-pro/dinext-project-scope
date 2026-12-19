@@ -90,7 +90,7 @@ def _plan(
 			chosen = _requirement_assignee(source, eligible_users, contacts, actor, assignments)
 			content = req.requirement_content(source)
 			for goal in content["goals"]:
-				access.check_document("Goal", goal)
+				access.check_document("Dinext Goal", goal)
 			content.update(parent=source.get(req.PARENT), is_group=source.is_group)
 		else:
 			author_type, author = "Contact", source.author

@@ -173,7 +173,7 @@ class GraphDocument:
 
 	def can_view_link(self, row):
 		if self.doctype == REQUIREMENT:
-			return can_read("Goal", row.get("goal"))
+			return can_read("Dinext Goal", row.get("goal"))
 		return can_read(row.get("reference_doctype"), row.get("reference_name"))
 
 
@@ -396,10 +396,10 @@ def _validate_goals(doc: Document, before: Document | None) -> None:
 		frappe.throw(_("Choose a different goal for each row."))
 	previous = {row.goal: row for row in before.get("goals") or ()} if before else {}
 	for goal in set(goals) - previous.keys():
-		access.check_document("Goal", goal)
+		access.check_document("Dinext Goal", goal)
 	# Desk hides unreadable goals. A save by that reader must not remove those links.
 	for goal in previous.keys() - set(goals):
-		if not can_read("Goal", goal):
+		if not can_read("Dinext Goal", goal):
 			doc.append("goals", {**previous[goal].as_dict(), "idx": len(doc.goals) + 1})
 
 
@@ -705,9 +705,9 @@ def related_documents(name: str) -> RelatedRequirementDocumentsResponse:
 	"""Return readable goals, results and changes related to a requirement."""
 	doc = access.check_document(REQUIREMENT, name)
 	goals = [
-		{"name": row.goal, "title": frappe.db.get_value("Goal", row.goal, "subject")}
+		{"name": row.goal, "title": frappe.db.get_value("Dinext Goal", row.goal, "subject")}
 		for row in doc.get("goals") or ()
-		if can_read("Goal", row.goal)
+		if can_read("Dinext Goal", row.goal)
 	]
 	if not doc.project:
 		return {"goals": goals, "deliverables": [], "changes": [], "in_scope": False}

@@ -208,8 +208,8 @@ def remove_fixture(run_id: str) -> None:
 			doctype, filters={title: ("like", f"{prefix} %")}, pluck="name", order_by=order_by
 		):
 			frappe.delete_doc(doctype, name, force=True, delete_permanently=True)
-	for name in frappe.get_all("Goal", filters={"subject": ("like", f"{prefix} %")}, pluck="name"):
-		frappe.delete_doc("Goal", name, force=True, delete_permanently=True)
+	for name in frappe.get_all("Dinext Goal", filters={"subject": ("like", f"{prefix} %")}, pluck="name"):
+		frappe.delete_doc("Dinext Goal", name, force=True, delete_permanently=True)
 	for doctype, title in (
 		("Contact", "first_name"),
 		("Requirement Kind", "name"),

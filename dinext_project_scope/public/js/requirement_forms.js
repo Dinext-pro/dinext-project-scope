@@ -287,7 +287,7 @@ frappe.provide("dinext_project_scope.requirement_forms");
 				}
 				if (entry.parent) body.append(link(requirement, entry.parent));
 				if (entry.content.goals?.length)
-					body.append(manyLinks("Goal", entry.content.goals));
+					body.append(manyLinks("Dinext Goal", entry.content.goals));
 				if (entry.content.items?.length) {
 					const references = element("ol", null, "requirement-form-links");
 					for (const [targetType, target] of entry.content.items) {
@@ -594,7 +594,7 @@ frappe.provide("dinext_project_scope.requirement_forms");
 			if (frm.doc.project && !data.in_scope)
 				section.append(placeholder(__("Outside current project scope")));
 			const related = element("div", null, "requirement-form-related");
-			related.append(relatedList("Goal", __("Goals"), data.goals));
+			related.append(relatedList("Dinext Goal", __("Goals"), data.goals));
 			if (frm.doc.project)
 				related.append(
 					relatedList(
